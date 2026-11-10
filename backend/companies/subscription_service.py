@@ -12,10 +12,22 @@ from .models import BillingCycle, SubscriptionStatus
 EXPIRY_THRESHOLDS = (15, 7, 3)
 EXPIRY_WARNING_DAYS = 15  # bandeau / expiring_soon
 
-# Grâce post-expiration (affichage access_level ; enforcement = phase 2)
-GRACE_READONLY_DAYS = 7   # J0–J6 : full→readonly conceptuel
-GRACE_SALES_BLOCK_DAYS = 7  # dès J7 : sales_blocked
-GRACE_SUSPEND_DAYS = 15     # dès J15 : suspended
+# Grâce post-expiration (libellé access_level uniquement).
+# Toute mutation métier est bloquée dès que is_valid() est faux.
+GRACE_READONLY_DAYS = 7
+GRACE_SALES_BLOCK_DAYS = 7
+GRACE_SUSPEND_DAYS = 15
+
+SUBSCRIPTION_EXPIRED_MESSAGE = (
+    "Votre abonnement a expiré. Vous pouvez consulter vos données, "
+    "mais vous ne pouvez plus encaisser, vendre, ajouter, retirer ni transférer. "
+    "Renouvelez votre abonnement pour continuer — vos données sont conservées."
+)
+
+
+def company_writes_allowed(company) -> bool:
+    sub = getattr(company, 'subscription', None) if company is not None else None
+    return bool(sub and sub.is_valid())
 
 
 def period_days(billing_cycle: str) -> int:
@@ -31,37 +43,33 @@ def months_to_days(months: int) -> int:
     return months * 30
 
 
+def normalize_months(months: Optional[int] = None, billing_cycle: str = 'monthly') -> int:
+    """Uniquement 1 mois ou 1 an."""
+    try:
+        value = int(months) if months is not None else (12 if billing_cycle in (BillingCycle.ANNUAL, 'annual') else 1)
+    except (TypeError, ValueError):
+        value = 1
+    return 12 if value >= 12 else 1
+
+
 def price_for_months(plan, months: int) -> Decimal:
-    """Montant TTC pack pour une durée (remises engagement)."""
-    months = int(months or 1)
+    """Montant TTC pack : mensuel plein tarif, annuel avec remise (−2 mois)."""
+    months = normalize_months(months)
     monthly = Decimal(str(plan.price or 0))
     annual = Decimal(str(plan.price_annual or 0))
 
     if months >= 12:
         if annual > 0:
             return annual.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-        return (monthly * 10).quantize(Decimal('1'), rounding=ROUND_HALF_UP)  # ~−2 mois
+        return (monthly * 10).quantize(Decimal('1'), rounding=ROUND_HALF_UP)  # −2 mois
 
-    if months == 1:
-        amount = monthly
-    elif months == 3:
-        amount = monthly * 3 * Decimal('0.95')  # −5 %
-    elif months == 6:
-        amount = monthly * 6 * Decimal('0.90')  # −10 %
-    else:
-        amount = monthly * months
-
-    return amount.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+    return monthly.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
 
 
 def discount_label(months: int) -> str:
-    months = int(months or 1)
+    months = normalize_months(months)
     if months >= 12:
         return 'Économisez 2 mois'
-    if months == 3:
-        return '−5 %'
-    if months == 6:
-        return '−10 %'
     return ''
 
 
@@ -133,14 +141,10 @@ def display_status(subscription) -> str:
 def apply_plan_period(subscription, plan, billing_cycle: str = 'monthly', months: int = None):
     """Applique un pack et prolonge la période (additionne au reste éventuel).
 
-    months: 1, 3, 6 ou 12. Si None, dérivé du billing_cycle (1 ou 12).
+    months: 1 ou 12. Si None, dérivé du billing_cycle.
     """
     today = timezone.now().date()
-    if months is None:
-        months = 12 if billing_cycle in (BillingCycle.ANNUAL, 'annual') else 1
-    months = int(months)
-    if months not in (1, 3, 6, 12):
-        months = 1
+    months = normalize_months(months, billing_cycle)
 
     duration = months_to_days(months)
 
@@ -157,7 +161,25 @@ def apply_plan_period(subscription, plan, billing_cycle: str = 'monthly', months
     subscription.status = SubscriptionStatus.ACTIVE
     subscription.end_date = base + timedelta(days=duration)
     subscription.save()
+    _sync_online_shop_for_plan(subscription.company, plan)
+    try:
+        from notifications.services import notify_subscription_renewed
+        notify_subscription_renewed(subscription, months)
+    except Exception:
+        pass
     return subscription
+
+
+def _sync_online_shop_for_plan(company, plan):
+    """Ferme la boutique en ligne si le pack ne l'inclut pas (ex. Starter 3 000 F)."""
+    from companies.plans import FEATURE_ONLINE_SHOP
+    if plan.has_feature(FEATURE_ONLINE_SHOP):
+        return
+    try:
+        from shops.models import OnlineShop
+        OnlineShop.objects.filter(company=company, enabled=True).update(enabled=False)
+    except Exception:
+        pass
 
 
 def _expiry_message(subscription, remaining: int):
@@ -273,12 +295,12 @@ def ensure_stock_alert_notifications(company, summary):
 
 
 def renewal_options(plan):
-    """Options 1/3/6/12 mois pour l'UI."""
+    """Options mensuel / annuel pour l'UI (remise uniquement sur 1 an)."""
     options = []
-    for months in (1, 3, 6, 12):
+    for months, label in ((1, '1 mois'), (12, '1 an')):
         options.append({
             'months': months,
-            'label': f'{months} mois' if months > 1 else '1 mois',
+            'label': label,
             'amount': str(price_for_months(plan, months)),
             'discount_label': discount_label(months),
         })

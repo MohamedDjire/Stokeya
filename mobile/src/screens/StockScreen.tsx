@@ -44,6 +44,7 @@ import StockEntryExitDialog from '../components/StockEntryExitDialog';
 import InventorySessionDialog from '../components/InventorySessionDialog';
 import QuickStockEntry from '../components/QuickStockEntry';
 import { colors, radius, spacing } from '../theme/colors';
+import { assertWritable } from '../subscription/lock';
 
 type TabKey = 'stock' | 'movements' | 'transfers' | 'inventory' | 'alerts';
 
@@ -208,6 +209,7 @@ export default function StockScreen() {
   };
 
   const runTransferAction = async (id: number, action: 'ship' | 'receive' | 'cancel') => {
+    if (!assertWritable()) return;
     if (!warehouse) return;
     setActionError(null);
     setTransferActionId(id);
@@ -222,8 +224,14 @@ export default function StockScreen() {
     }
   };
 
-  const openEntry = (productId?: number) => setEntryExit({ visible: true, mode: 'entry', productId });
-  const openExit = (productId?: number) => setEntryExit({ visible: true, mode: 'exit', productId });
+  const openEntry = (productId?: number) => {
+    if (!assertWritable()) return;
+    setEntryExit({ visible: true, mode: 'entry', productId });
+  };
+  const openExit = (productId?: number) => {
+    if (!assertWritable()) return;
+    setEntryExit({ visible: true, mode: 'exit', productId });
+  };
 
   const kpis = [
     { key: 'all', label: 'Produits', value: dashboard?.products_count ?? 0, status: '', color: colors.primary },
@@ -328,11 +336,11 @@ export default function StockScreen() {
                 Retirer
               </Button>
               <Button mode="outlined" icon="swap-horizontal" compact
-                disabled={warehouses.length < 2} onPress={() => setTransferVisible(true)}>
+                disabled={warehouses.length < 2} onPress={() => { if (!assertWritable()) return; setTransferVisible(true); }}>
                 Transférer
               </Button>
               <Button mode="outlined" icon="clipboard-check-outline" compact
-                disabled={!warehouse} onPress={() => setInventoryDialog({ visible: true, sessionId: null })}>
+                disabled={!warehouse} onPress={() => { if (!assertWritable()) return; setInventoryDialog({ visible: true, sessionId: null }); }}>
                 Inventaire
               </Button>
             </View>
@@ -484,7 +492,7 @@ export default function StockScreen() {
               contentContainerStyle={styles.list}
               ListHeaderComponent={
                 <Button mode="contained-tonal" icon="plus" style={styles.newInventoryBtn}
-                  onPress={() => setInventoryDialog({ visible: true, sessionId: null })}>
+                  onPress={() => { if (!assertWritable()) return; setInventoryDialog({ visible: true, sessionId: null }); }}>
                   Nouvelle session d'inventaire
                 </Button>
               }
@@ -492,7 +500,7 @@ export default function StockScreen() {
                 sectionLoading ? <ActivityIndicator style={styles.loader} /> : <Text style={styles.empty}>Aucune session d'inventaire</Text>
               }
               renderItem={({ item }) => (
-                <Card style={styles.card} onPress={() => setInventoryDialog({ visible: true, sessionId: item.id })}>
+                <Card style={styles.card} onPress={() => { if (!assertWritable()) return; setInventoryDialog({ visible: true, sessionId: item.id }); }}>
                   <Card.Content>
                     <View style={styles.row}>
                       <Text variant="titleSmall">{item.warehouse_name}</Text>

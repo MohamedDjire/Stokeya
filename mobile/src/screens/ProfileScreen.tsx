@@ -214,6 +214,14 @@ export default function ProfileScreen() {
             )}
             <Divider />
             <List.Item
+              title="Aide & assistant"
+              description="Réponses immédiates, contact support"
+              left={(p) => <List.Icon {...p} icon="robot-happy-outline" />}
+              right={(p) => <List.Icon {...p} icon="chevron-right" />}
+              onPress={() => navigation.navigate('Assistant')}
+            />
+            <Divider />
+            <List.Item
               title="Abonnement"
               description="Pack, limites et facturation"
               left={(p) => <List.Icon {...p} icon="crown" />}

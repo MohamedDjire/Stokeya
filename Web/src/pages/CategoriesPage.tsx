@@ -11,7 +11,6 @@ import {
   DialogTitle,
   FormControlLabel,
   InputAdornment,
-  MenuItem,
   Stack,
   Tab,
   Tabs,
@@ -187,10 +186,27 @@ export default function CategoriesPage() {
             {tab === 0 ? (
               <>
                 <TextField label={tr('Nom')} value={categoryForm.name} onChange={(e) => setCategoryForm({ ...categoryForm, name: e.target.value })} fullWidth required />
-                <TextField select label={tr('Catégorie parente')} value={categoryForm.parent} onChange={(e) => setCategoryForm({ ...categoryForm, parent: e.target.value ? Number(e.target.value) : '' })} fullWidth>
-                  <MenuItem value="">{tr('Aucune (racine)')}</MenuItem>
-                  {parentOptions.map((c) => <MenuItem key={c.id} value={c.id}>{tr(c.name)}</MenuItem>)}
-                </TextField>
+                {parentOptions.length === 0 ? (
+                  <Alert severity="info">
+                    {tr('Première catégorie : elle sera principale, sans parent. Vous pourrez en rattacher d’autres ensuite.')}
+                  </Alert>
+                ) : (
+                  <TextField
+                    select
+                    label={tr('Catégorie parente')}
+                    value={categoryForm.parent === '' ? '' : String(categoryForm.parent)}
+                    onChange={(e) => setCategoryForm({ ...categoryForm, parent: e.target.value ? Number(e.target.value) : '' })}
+                    SelectProps={{ native: true }}
+                    InputLabelProps={{ shrink: true }}
+                    fullWidth
+                    helperText={tr('Laissez vide pour une catégorie principale.')}
+                  >
+                    <option value="">{tr('Aucune (catégorie principale)')}</option>
+                    {parentOptions.map((c) => (
+                      <option key={c.id} value={c.id}>{tr(c.name)}</option>
+                    ))}
+                  </TextField>
+                )}
                 <FormControlLabel control={<Checkbox checked={categoryForm.is_active} onChange={(e) => setCategoryForm({ ...categoryForm, is_active: e.target.checked })} />} label={tr('Actif')} />
               </>
             ) : (

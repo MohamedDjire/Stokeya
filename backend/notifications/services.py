@@ -83,8 +83,40 @@ def notify_new_shop_order(order):
         data={
             'order_id': order.id,
             'reference': order.reference,
-            'link': '/orders',
+            'link': f'/orders/{order.id}',
             'total': str(order.total),
             'status': order.status,
         },
     )
+
+
+def notify_subscription_renewed(subscription, months: int):
+    """Alerte l'équipe commerçant après un réabonnement payé ou appliqué."""
+    from accounts.models import User
+
+    plan_name = subscription.plan.name if getattr(subscription, 'plan_id', None) else 'Stokeya'
+    end = subscription.end_date
+    period = '1 an' if months >= 12 else ('1 mois' if months == 1 else f'{months} mois')
+    title = 'Réabonnement confirmé'
+    message = (
+        f'Votre pack {plan_name} est renouvelé ({period}). '
+        f'Valable jusqu’au {end}.'
+    )
+    created = []
+    for user in User.objects.filter(company=subscription.company, is_active=True):
+        created.append(
+            create_notification(
+                user=user,
+                notification_type=NotificationType.SYSTEM,
+                title=title,
+                message=message,
+                data={
+                    'kind': 'subscription_renewed',
+                    'link': '/subscription',
+                    'end_date': str(end) if end else '',
+                    'months': months,
+                    'plan': plan_name,
+                },
+            )
+        )
+    return created

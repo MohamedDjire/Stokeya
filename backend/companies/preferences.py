@@ -70,8 +70,8 @@ DEFAULT_PREFERENCES = {
         'receipt_footer': 'Merci pour votre achat.\nÀ bientôt !',
     },
     'security': {
-        'auto_logout_minutes': 60,
-        'session_duration_hours': 12,
+        'auto_logout_minutes': 0,
+        'session_duration_hours': 168,
         'confirm_before_delete': True,
         'hide_sensitive_info': False,
         'multi_device_login': True,

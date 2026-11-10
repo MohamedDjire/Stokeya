@@ -200,6 +200,7 @@ class ShopOrderItem(models.Model):
     discount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     total = models.DecimalField(max_digits=12, decimal_places=2)
+    options = models.JSONField(default=dict, blank=True)
 
     def __str__(self):
         return f'{self.product_name} x {self.quantity}'

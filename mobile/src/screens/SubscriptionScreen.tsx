@@ -89,7 +89,7 @@ export default function SubscriptionScreen() {
       const url = webPaymentUrl(`/payment/subscription?plan=${plan.code}&cycle=monthly`);
       Alert.alert(
         'Paiement Wave / Orange Money',
-        'Les abonnements se règlent sur Stokeya web via SasPay (mobile money, carte ou autre moyen). Ouvrir la page ?',
+        'Les abonnements se règlent sur Stokeya web. Vous choisissez le moyen de paiement, puis vous validez. Ouvrir la page ?',
         [
           { text: 'Annuler', style: 'cancel' },
           { text: 'Ouvrir', onPress: () => Linking.openURL(url) },
@@ -198,7 +198,7 @@ export default function SubscriptionScreen() {
         })}
 
         <Text variant="bodySmall" style={styles.note}>
-          Paiement SasPay sur Stokeya web : mobile money, carte ou autre moyen. Un seul compte pour mobile et web.
+          Paiement sur Stokeya web : choisissez le moyen disponible dans votre pays, puis validez. Un seul compte pour mobile et web.
         </Text>
       </ScrollView>
     </View>

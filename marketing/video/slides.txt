@@ -1,0 +1,11 @@
+file 'c:/Users/Mohamed Djire/Desktop/Personnel/Stokeya/marketing/video/slide-01.jpg'
+duration 14
+file 'c:/Users/Mohamed Djire/Desktop/Personnel/Stokeya/marketing/video/slide-02.jpg'
+duration 14
+file 'c:/Users/Mohamed Djire/Desktop/Personnel/Stokeya/marketing/video/slide-03.jpg'
+duration 15
+file 'c:/Users/Mohamed Djire/Desktop/Personnel/Stokeya/marketing/video/slide-04.jpg'
+duration 14
+file 'c:/Users/Mohamed Djire/Desktop/Personnel/Stokeya/marketing/video/slide-05.jpg'
+duration 16
+file 'c:/Users/Mohamed Djire/Desktop/Personnel/Stokeya/marketing/video/slide-05.jpg'

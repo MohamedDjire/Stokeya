@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { Alert, Box, CircularProgress } from '@mui/material';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Alert, Box, Container, Skeleton, Snackbar, Stack, Typography } from '@mui/material';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
 import {
   createShopOrder,
   fetchShopByCode,
   fetchShopBySlug,
-  fetchShopHome,
+  fetchShopProduct,
   fetchShopProducts,
   lookupShopProduct,
   trackShopOrder,
@@ -13,10 +15,11 @@ import {
   type ShopOrderResult,
   type ShopProduct,
 } from '../api/shop';
-import { getApiErrorMessage } from '../api/client';
+import { getApiErrorCode, getApiErrorMessage } from '../api/client';
 import ShopShell from '../components/shop/ShopShell';
 import ShopNavTabs from '../components/shop/ShopNavTabs';
-import ShopCatalog from '../components/shop/ShopCatalog';
+import ShopCatalog, { ShopCatalogSkeleton } from '../components/shop/ShopCatalog';
+import ShopProductDialog from '../components/shop/ShopProductDialog';
 import ShopQuickOrder from '../components/shop/ShopQuickOrder';
 import ShopTracking from '../components/shop/ShopTracking';
 import {
@@ -44,18 +47,27 @@ const checkoutEmpty: CheckoutForm = {
 export default function ShopPage() {
   const { tr, version } = useLocale();
   void version;
-  const { slug, code } = useParams<{ slug?: string; code?: string }>();
+  const navigate = useNavigate();
+  const { slug, code, productId: productIdParam } = useParams<{
+    slug?: string;
+    code?: string;
+    productId?: string;
+  }>();
+  const linkedProductId = Number(productIdParam || 0) || null;
   const [shop, setShop] = useState<ShopInfo | null>(null);
   const [shopError, setShopError] = useState<string | null>(null);
+  const [shopClosed, setShopClosed] = useState(false);
   const [products, setProducts] = useState<ShopProduct[]>([]);
   const [categories, setCategories] = useState<Array<{ id: number; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState(0);
+  const [selectedProduct, setSelectedProduct] = useState<ShopProduct | null>(null);
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState<number | ''>('');
   const [qtys, setQtys] = useState<Record<number, number>>({});
   const [cart, setCart] = useState<Record<number, number>>({});
   const [cartProducts, setCartProducts] = useState<Record<number, ShopProduct>>({});
+  const [cartOptions, setCartOptions] = useState<Record<number, Record<string, string>>>({});
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutForm, setCheckoutForm] = useState(checkoutEmpty);
@@ -69,32 +81,56 @@ export default function ShopPage() {
   const [trackPhone, setTrackPhone] = useState('');
   const [trackResult, setTrackResult] = useState<ShopOrderResult | null>(null);
   const [trackError, setTrackError] = useState<string | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const filtersTouched = useRef(false);
 
   const primary = shop?.primary_color || '#0E8A9A';
 
   useEffect(() => {
     setLoading(true);
     setShopError(null);
+    setShopClosed(false);
+    setSelectedProduct(null);
     const loader = slug ? fetchShopBySlug(slug) : code ? fetchShopByCode(code) : Promise.reject(new Error('missing'));
     loader
       .then(async (s) => {
         setShop(s);
-        const [list, home] = await Promise.all([
-          fetchShopProducts(s.slug),
-          fetchShopHome(s.slug).catch(() => null),
-        ]);
+        const list = await fetchShopProducts(s.slug);
         setProducts(list);
-        if (home?.categories) setCategories(home.categories);
+        const used = new Map<number, { id: number; name: string }>();
+        list.forEach((p) => {
+          if (p.category_id && p.category_name) {
+            used.set(p.category_id, { id: p.category_id, name: p.category_name });
+          }
+        });
+        setCategories(
+          Array.from(used.values()).sort((a, b) => a.name.localeCompare(b.name, 'fr')),
+        );
         const init: Record<number, number> = {};
         list.forEach((p) => { init[p.id] = 1; });
         setQtys(init);
       })
-      .catch((err) => setShopError(getApiErrorMessage(err, tr('Boutique introuvable ou indisponible.'))))
+      .catch((err) => {
+        const closed = getApiErrorCode(err) === 'shop_closed'
+          || /boutique fermée/i.test(getApiErrorMessage(err, ''));
+        setShopClosed(closed);
+        setShopError(getApiErrorMessage(
+          err,
+          closed
+            ? tr('Boutique fermée. Veuillez contacter le vendeur.')
+            : tr('Boutique introuvable ou indisponible.'),
+        ));
+      })
       .finally(() => setLoading(false));
-  }, [slug, code]);
+  }, [slug, code, tr]);
 
   useEffect(() => {
     if (!shop) return;
+    // Le chargement initial récupère déjà le catalogue complet : inutile de le refaire.
+    if (!filtersTouched.current && !search && categoryId === '') return;
+    filtersTouched.current = true;
+    setCatalogLoading(true);
     const t = setTimeout(() => {
       fetchShopProducts(shop.slug, search, categoryId || undefined).then((list) => {
         setProducts(list);
@@ -103,10 +139,62 @@ export default function ShopPage() {
           list.forEach((p) => { if (next[p.id] == null) next[p.id] = 1; });
           return next;
         });
-      }).catch(() => undefined);
+      }).catch(() => undefined).finally(() => setCatalogLoading(false));
     }, 250);
-    return () => clearTimeout(t);
+    return () => { clearTimeout(t); };
   }, [search, categoryId, shop]);
+
+  useEffect(() => {
+    if (!linkedProductId) {
+      setSelectedProduct(null);
+      return;
+    }
+    if (!shop || loading) return;
+    let cancelled = false;
+    setTab(0);
+    const openFromListOrApi = async () => {
+      const found = products.find((p) => p.id === linkedProductId);
+      if (found) {
+        if (!cancelled) {
+          setSelectedProduct(found);
+          setQtys((q) => ({ ...q, [found.id]: q[found.id] || 1 }));
+        }
+        return;
+      }
+      try {
+        const detail = await fetchShopProduct(shop.slug, linkedProductId);
+        if (cancelled) return;
+        setSelectedProduct(detail);
+        setQtys((q) => ({ ...q, [detail.id]: q[detail.id] || 1 }));
+      } catch (err) {
+        if (cancelled) return;
+        setShopError(getApiErrorMessage(err, tr('Produit introuvable.')));
+      }
+    };
+    void openFromListOrApi();
+    return () => { cancelled = true; };
+    // Intentionally omit `products` to avoid reopening on every catalog refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shop?.slug, linkedProductId, loading, tr]);
+
+  const shopBasePath = shop
+    ? (slug ? `/shop/${shop.slug}` : code ? `/s/${code}` : `/shop/${shop.slug}`)
+    : '';
+
+  const openProduct = (product: ShopProduct) => {
+    setSelectedProduct(product);
+    setQtys((q) => ({ ...q, [product.id]: q[product.id] || 1 }));
+    if (shopBasePath) {
+      navigate(`${shopBasePath}/p/${product.id}`, { replace: false });
+    }
+  };
+
+  const closeProduct = () => {
+    setSelectedProduct(null);
+    if (shopBasePath && linkedProductId) {
+      navigate(shopBasePath, { replace: true });
+    }
+  };
 
   const lines = useMemo(() => (
     Object.entries(cart)
@@ -127,10 +215,14 @@ export default function ShopPage() {
   }, 0);
   const grandTotal = subtotalHt + taxTotal;
 
-  const addToCart = (product: ShopProduct, qty?: number) => {
+  const addToCart = (product: ShopProduct, qty?: number, selections?: Record<string, string>) => {
     const q = Math.max(1, qty ?? qtys[product.id] ?? 1);
     setCartProducts((prev) => ({ ...prev, [product.id]: product }));
     setCart((prev) => ({ ...prev, [product.id]: (prev[product.id] || 0) + q }));
+    if (selections && Object.keys(selections).length > 0) {
+      setCartOptions((prev) => ({ ...prev, [product.id]: selections }));
+    }
+    setToast(`${product.name} — ${tr('ajouté au panier')}`);
   };
 
   const setCartQty = (productId: number, qty: number) => {
@@ -191,10 +283,12 @@ export default function ShopPage() {
           product_id: l.product.id,
           quantity: l.qty,
           unit_price: unitPrice(l.product, l.qty),
+          options: cartOptions[l.product.id] || undefined,
         })),
       });
       setOrderResult(result);
       setCart({});
+      setCartOptions({});
       setCheckoutOpen(false);
       setCartOpen(false);
       setCheckoutForm(checkoutEmpty);
@@ -222,15 +316,58 @@ export default function ShopPage() {
 
   if (loading) {
     return (
-      <Box sx={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center', bgcolor: '#F0F2F5' }}>
-        <CircularProgress />
+      <Box sx={{ minHeight: '100vh', bgcolor: '#F5F7F9' }}>
+        <Box sx={{ bgcolor: '#fff', borderBottom: '1px solid #E3E8EC' }}>
+          <Container maxWidth="lg" sx={{ px: { xs: 2, sm: 3 } }}>
+            <Stack direction="row" alignItems="center" spacing={1.25} sx={{ height: { xs: 60, md: 68 } }}>
+              <Skeleton variant="circular" width={40} height={40} />
+              <Box sx={{ flex: 1 }}><Skeleton width={160} height={22} /><Skeleton width={90} height={14} /></Box>
+              <Skeleton variant="circular" width={36} height={36} />
+            </Stack>
+          </Container>
+        </Box>
+        <Container maxWidth="lg" sx={{ px: { xs: 2, sm: 3 }, pt: 2.5 }}>
+          <Skeleton variant="rounded" height={140} sx={{ borderRadius: '18px', mb: 2 }} />
+          <Skeleton variant="rounded" width={320} height={44} sx={{ borderRadius: 999, mb: 2.5 }} />
+          <ShopCatalogSkeleton />
+        </Container>
+      </Box>
+    );
+  }
+  if (shopClosed) {
+    return (
+      <Box sx={{
+        display: 'flex',
+        height: '100vh',
+        alignItems: 'center',
+        justifyContent: 'center',
+        p: 3,
+        bgcolor: '#F0F2F5',
+      }}>
+        <Box sx={{
+          maxWidth: 440,
+          textAlign: 'center',
+          bgcolor: '#fff',
+          borderRadius: '14px',
+          px: 4,
+          py: 5,
+          boxShadow: '0 8px 32px rgba(11, 42, 58, 0.08)',
+        }}>
+          <StorefrontOutlinedIcon sx={{ fontSize: 56, color: 'text.disabled', mb: 1.5 }} />
+          <Typography variant="h5" fontWeight={800} sx={{ mb: 1 }}>
+            {tr('Boutique fermée')}
+          </Typography>
+          <Typography color="text.secondary">
+            {tr('Boutique fermée. Veuillez contacter le vendeur.')}
+          </Typography>
+        </Box>
       </Box>
     );
   }
   if (shopError || !shop) {
     return (
       <Box sx={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center', p: 2, bgcolor: '#F0F2F5' }}>
-        <Alert severity="error" sx={{ maxWidth: 420, borderRadius: 2 }}>{shopError || tr('Boutique introuvable.')}</Alert>
+        <Alert severity="error" sx={{ maxWidth: 420, borderRadius: '10px' }}>{shopError || tr('Boutique introuvable.')}</Alert>
       </Box>
     );
   }
@@ -256,6 +393,9 @@ export default function ShopPage() {
             qtys={qtys}
             onQtyChange={(id, qty) => setQtys((q) => ({ ...q, [id]: qty }))}
             onAddToCart={addToCart}
+            onOpenProduct={openProduct}
+            loading={catalogLoading}
+            search={search}
           />
         )}
         {tab === 1 && (
@@ -308,6 +448,7 @@ export default function ShopPage() {
       <ShopCartDialog
         open={cartOpen}
         lines={lines}
+        cartOptions={cartOptions}
         subtotalHt={subtotalHt}
         taxTotal={taxTotal}
         grandTotal={grandTotal}
@@ -335,6 +476,44 @@ export default function ShopPage() {
         primary={primary}
         onClose={() => setOrderResult(null)}
         onTrack={goToTrack}
+      />
+
+      <Snackbar
+        open={Boolean(toast)}
+        autoHideDuration={1800}
+        onClose={() => setToast(null)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+        sx={{ top: { xs: 72, md: 84 } }}
+      >
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          sx={{
+            px: 2, py: 1.1, borderRadius: 999, bgcolor: '#0F1B24', color: '#fff',
+            boxShadow: '0 10px 30px rgba(15,27,36,.28)', maxWidth: '92vw',
+          }}
+        >
+          <CheckCircleIcon sx={{ fontSize: 19, color: '#4ADE80' }} />
+          <Typography noWrap sx={{ fontSize: '0.85rem', fontWeight: 600 }}>{toast}</Typography>
+        </Stack>
+      </Snackbar>
+
+      <ShopProductDialog
+        open={Boolean(selectedProduct)}
+        shop={shop}
+        product={selectedProduct}
+        qty={selectedProduct ? (qtys[selectedProduct.id] || 1) : 1}
+        onQtyChange={(qty) => {
+          if (!selectedProduct) return;
+          setQtys((q) => ({ ...q, [selectedProduct.id]: qty }));
+        }}
+        onAddToCart={(selections) => {
+          if (!selectedProduct) return;
+          addToCart(selectedProduct, qtys[selectedProduct.id] || 1, selections);
+          closeProduct();
+        }}
+        onClose={closeProduct}
       />
     </>
   );

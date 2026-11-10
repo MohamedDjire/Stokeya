@@ -1,36 +1,45 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  AppBar,
   Avatar,
   Badge,
   Box,
   Container,
   IconButton,
   InputAdornment,
-  Link,
+  InputBase,
   Stack,
-  TextField,
-  Toolbar,
+  Tooltip,
   Typography,
   alpha,
   keyframes,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
-import ShoppingCartOutlinedIcon from '@mui/icons-material/ShoppingCartOutlined';
+import CloseIcon from '@mui/icons-material/Close';
+import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
 import WhatsAppIcon from '@mui/icons-material/WhatsApp';
-import PhoneIcon from '@mui/icons-material/Phone';
+import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import VerifiedUserOutlinedIcon from '@mui/icons-material/VerifiedUserOutlined';
-import SupportAgentOutlinedIcon from '@mui/icons-material/SupportAgentOutlined';
-import type { ReactNode } from 'react';
+import AccessTimeIcon from '@mui/icons-material/AccessTime';
+import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import type { ShopInfo } from '../../api/shop';
-import { StokeyaMark } from '../AuthShell';
+import SiteFooter from '../SiteFooter';
 import { shopImageUrl } from './utils';
-import { SHOP, shopHeroGradient, shopPageBackground, shopPrimary, shopSecondary } from './shopTheme';
+import {
+  SHOP, SHOP_EASE, safeAlpha, shopHeroGradient, shopPageBackground, shopPrimary, shopSecondary,
+} from './shopTheme';
 import { useLocale } from '../../locale/useLocale';
 
-const fadeIn = keyframes`
-  from { opacity: 0; transform: translateY(10px); }
+const fadeDown = keyframes`
+  from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: translateY(0); }
+`;
+
+const bump = keyframes`
+  0% { transform: scale(1); }
+  30% { transform: scale(1.22); }
+  60% { transform: scale(0.94); }
+  100% { transform: scale(1); }
 `;
 
 interface Props {
@@ -44,6 +53,45 @@ interface Props {
   showSearch?: boolean;
 }
 
+function SearchBox({
+  value, onChange, primary, placeholder, autoFocus,
+}: { value: string; onChange: (v: string) => void; primary: string; placeholder: string; autoFocus?: boolean }) {
+  return (
+    <InputBase
+      value={value}
+      autoFocus={autoFocus}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      inputProps={{ 'aria-label': placeholder, enterKeyHint: 'search' }}
+      startAdornment={(
+        <InputAdornment position="start" sx={{ ml: 1.25 }}>
+          <SearchIcon sx={{ fontSize: 20, color: SHOP.muted }} />
+        </InputAdornment>
+      )}
+      endAdornment={value ? (
+        <IconButton size="small" onClick={() => onChange('')} sx={{ mr: 0.5 }} aria-label="Effacer">
+          <CloseIcon sx={{ fontSize: 16 }} />
+        </IconButton>
+      ) : null}
+      sx={{
+        width: '100%',
+        height: 42,
+        borderRadius: 999,
+        bgcolor: SHOP.ice,
+        border: '1.5px solid transparent',
+        fontSize: '0.9rem',
+        transition: `border-color .2s, background-color .2s, box-shadow .2s`,
+        '&:hover': { bgcolor: '#E6EEF1' },
+        '&.Mui-focused': {
+          bgcolor: '#fff',
+          borderColor: primary,
+          boxShadow: `0 0 0 4px ${safeAlpha(primary, 0.12)}`,
+        },
+      }}
+    />
+  );
+}
+
 export default function ShopShell({
   shop, cartCount, search, onSearchChange, onCartOpen, children, nav, showSearch = true,
 }: Props) {
@@ -53,337 +101,266 @@ export default function ShopShell({
   const secondary = shopSecondary(shop.secondary_color);
   const cover = shopImageUrl(shop.cover_image);
   const logo = shopImageUrl(shop.logo);
+  const [scrolled, setScrolled] = useState(false);
+  const [bumpKey, setBumpKey] = useState(0);
+  const prevCount = useRef(cartCount);
+  const searchPlaceholder = tr('Rechercher un produit…');
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (cartCount > prevCount.current) setBumpKey((k) => k + 1);
+    prevCount.current = cartCount;
+  }, [cartCount]);
+
+  const whatsappHref = shop.whatsapp ? `https://wa.me/${shop.whatsapp.replace(/\D/g, '')}` : null;
+  const description = (shop.description || '').trim();
+
+  const iconBtnSx = {
+    width: 42,
+    height: 42,
+    color: SHOP.ink,
+    bgcolor: 'transparent',
+    transition: 'background-color .2s, transform .2s',
+    '&:hover': { bgcolor: SHOP.ice },
+    '&:active': { transform: 'scale(0.94)' },
+  } as const;
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', ...shopPageBackground() }}>
-      {/* Barre Stokeya — toujours visible */}
+      {/* En-tête collant */}
       <Box
+        component="header"
         sx={{
-          bgcolor: SHOP.ink,
-          color: '#fff',
-          py: 1,
-          borderBottom: `2px solid ${SHOP.cyan}`,
+          position: 'sticky',
+          top: 0,
+          zIndex: 1100,
+          bgcolor: alpha('#fff', scrolled ? 0.92 : 1),
+          backdropFilter: scrolled ? 'saturate(180%) blur(14px)' : 'none',
+          borderBottom: '1px solid',
+          borderColor: scrolled ? SHOP.line : 'transparent',
+          boxShadow: scrolled ? `0 6px 24px ${alpha(SHOP.ink, 0.06)}` : 'none',
+          transition: 'box-shadow .25s, border-color .25s, background-color .25s',
         }}
       >
-        <Container maxWidth="lg">
-          <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
-            <StokeyaMark size={36} light />
-            <Typography
-              variant="caption"
-              sx={{
-                display: { xs: 'none', sm: 'block' },
-                color: alpha('#fff', 0.7),
-                fontWeight: 500,
-                letterSpacing: '0.04em',
-              }}
-            >
-              {tr('Boutique en ligne')}
-            </Typography>
+        <Container maxWidth="lg" sx={{ px: { xs: 2, sm: 3 } }}>
+          <Stack direction="row" alignItems="center" spacing={{ xs: 1.25, md: 2.5 }} sx={{ height: { xs: 60, md: 68 } }}>
+            <Stack direction="row" alignItems="center" spacing={1.25} sx={{ minWidth: 0, flexShrink: 1 }}>
+              <Avatar
+                src={logo}
+                alt={shop.name}
+                sx={{
+                  width: { xs: 36, md: 40 },
+                  height: { xs: 36, md: 40 },
+                  bgcolor: primary,
+                  color: '#fff',
+                  fontWeight: 800,
+                  fontSize: '1rem',
+                  boxShadow: `0 0 0 2px #fff, 0 0 0 3px ${safeAlpha(primary, 0.25)}`,
+                }}
+              >
+                {shop.name.charAt(0).toUpperCase()}
+              </Avatar>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography
+                  noWrap
+                  sx={{ fontWeight: 800, fontSize: { xs: '0.98rem', md: '1.08rem' }, letterSpacing: '-0.015em', color: SHOP.ink, lineHeight: 1.2 }}
+                >
+                  {shop.name}
+                </Typography>
+                {shop.hours && (
+                  <Typography noWrap sx={{ fontSize: '0.72rem', color: SHOP.muted, lineHeight: 1.3 }}>
+                    {shop.hours}
+                  </Typography>
+                )}
+              </Box>
+            </Stack>
+
+            <Box sx={{ flex: 1, display: { xs: 'none', md: 'block' }, maxWidth: 520, mx: 'auto !important' }}>
+              {showSearch && (
+                <SearchBox value={search} onChange={onSearchChange} primary={primary} placeholder={searchPlaceholder} />
+              )}
+            </Box>
+            <Box sx={{ flex: 1, display: { xs: 'block', md: 'none' } }} />
+
+            <Stack direction="row" spacing={0.25} alignItems="center">
+              {shop.phone && (
+                <Tooltip title={tr('Appeler')}>
+                  <IconButton href={`tel:${shop.phone}`} sx={{ ...iconBtnSx, display: { xs: 'none', sm: 'inline-flex' } }} aria-label={tr('Appeler')}>
+                    <PhoneOutlinedIcon sx={{ fontSize: 21 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {whatsappHref && (
+                <Tooltip title="WhatsApp">
+                  <IconButton href={whatsappHref} target="_blank" rel="noopener" sx={{ ...iconBtnSx, color: '#128C7E' }} aria-label="WhatsApp">
+                    <WhatsAppIcon sx={{ fontSize: 22 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              <Tooltip title={tr('Mon panier')}>
+                <IconButton onClick={onCartOpen} sx={iconBtnSx} aria-label={tr('Ouvrir le panier')}>
+                  <Badge
+                    key={bumpKey}
+                    badgeContent={cartCount}
+                    max={99}
+                    sx={{
+                      '& .MuiBadge-badge': {
+                        bgcolor: primary,
+                        color: '#fff',
+                        fontWeight: 800,
+                        fontSize: '0.68rem',
+                        minWidth: 18,
+                        height: 18,
+                        animation: bumpKey ? `${bump} .45s ${SHOP_EASE}` : 'none',
+                      },
+                    }}
+                  >
+                    <ShoppingBagOutlinedIcon sx={{ fontSize: 23 }} />
+                  </Badge>
+                </IconButton>
+              </Tooltip>
+            </Stack>
           </Stack>
+
+          {showSearch && (
+            <Box sx={{ display: { xs: 'block', md: 'none' }, pb: 1.25 }}>
+              <SearchBox value={search} onChange={onSearchChange} primary={primary} placeholder={searchPlaceholder} />
+            </Box>
+          )}
         </Container>
       </Box>
 
-      {/* Hero boutique */}
-      <Box sx={{ position: 'relative', overflow: 'hidden' }}>
-        {cover && (
-          <Box
-            sx={{
-              position: 'absolute', inset: 0,
-              backgroundImage: `url(${cover})`,
-              backgroundSize: 'cover',
-              backgroundPosition: 'center',
-              opacity: 0.28,
-            }}
-          />
-        )}
-        {/* Texture dégradé cyan → teal → marine */}
-        <Box
-          sx={{
-            position: 'absolute', inset: 0,
-            background: shopHeroGradient(primary, secondary),
-            opacity: cover ? 0.94 : 1,
-          }}
-        />
-        <Box
-          sx={{
-            position: 'absolute',
-            width: 320,
-            height: 320,
-            borderRadius: '50%',
-            bgcolor: alpha(SHOP.mint, 0.18),
-            top: -120,
-            right: -80,
-            filter: 'blur(2px)',
-          }}
-        />
-        <Box
-          sx={{
-            position: 'absolute',
-            width: 200,
-            height: 200,
-            borderRadius: '50%',
-            bgcolor: alpha(SHOP.sky, 0.2),
-            bottom: -60,
-            left: -40,
-          }}
-        />
-
+      {/* Bannière compacte */}
+      <Container maxWidth="lg" sx={{ px: { xs: 2, sm: 3 }, pt: { xs: 1.5, md: 2.5 } }}>
         <Box
           sx={{
             position: 'relative',
+            overflow: 'hidden',
+            borderRadius: { xs: '14px', md: '18px' },
+            minHeight: cover ? { xs: 132, md: 188 } : { xs: 0, md: 0 },
+            background: shopHeroGradient(primary, secondary),
             color: '#fff',
-            pt: { xs: 3.5, md: 5 },
-            pb: { xs: 3, md: 4 },
-            animation: `${fadeIn} 0.5s ease-out`,
+            animation: `${fadeDown} .5s ${SHOP_EASE}`,
+            display: description || cover ? 'block' : 'none',
           }}
         >
-          <Container maxWidth="lg">
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2.5} alignItems={{ md: 'center' }}>
-              <Stack direction="row" spacing={2} alignItems="center" sx={{ flex: 1 }}>
-                <Avatar
-                  src={logo}
-                  sx={{
-                    width: { xs: 72, md: 88 },
-                    height: { xs: 72, md: 88 },
-                    border: `3px solid ${alpha('#fff', 0.85)}`,
-                    boxShadow: `0 8px 28px ${alpha(SHOP.ink, 0.35)}`,
-                    bgcolor: '#fff',
-                    color: primary,
-                    fontWeight: 800,
-                    fontSize: '1.75rem',
-                  }}
-                >
-                  {shop.name.charAt(0)}
-                </Avatar>
-                <Box>
-                  <Typography
-                    variant="h4"
-                    fontWeight={800}
-                    sx={{
-                      lineHeight: 1.15,
-                      fontSize: { xs: '1.65rem', md: '2rem' },
-                      letterSpacing: '-0.02em',
-                      textShadow: `0 2px 12px ${alpha(SHOP.ink, 0.25)}`,
-                    }}
-                  >
-                    {shop.name}
-                  </Typography>
-                  {shop.description && (
-                    <Typography variant="body2" sx={{ opacity: 0.92, mt: 0.75, maxWidth: 520, lineHeight: 1.5 }}>
-                      {shop.description.length > 140 ? `${shop.description.slice(0, 140)}…` : shop.description}
-                    </Typography>
-                  )}
-                  {shop.hours && (
-                    <Typography variant="caption" sx={{ opacity: 0.8, display: 'block', mt: 0.75 }}>
-                      {shop.hours}
-                    </Typography>
-                  )}
-                </Box>
-              </Stack>
-              <Stack direction="row" spacing={1}>
+          {cover && (
+            <Box
+              component="img"
+              src={cover}
+              alt=""
+              sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+            />
+          )}
+          <Box
+            sx={{
+              position: cover ? 'absolute' : 'relative',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'flex-end',
+              background: cover
+                ? `linear-gradient(180deg, ${alpha('#000', 0)} 30%, ${alpha('#000', 0.62)} 100%)`
+                : 'none',
+              px: { xs: 2, md: 3.5 },
+              py: { xs: 1.75, md: 2.5 },
+            }}
+          >
+            {description && (
+              <Typography
+                sx={{
+                  maxWidth: 620,
+                  fontSize: { xs: '0.85rem', md: '0.98rem' },
+                  fontWeight: 500,
+                  lineHeight: 1.5,
+                  textShadow: cover ? '0 1px 8px rgba(0,0,0,.35)' : 'none',
+                  display: '-webkit-box',
+                  WebkitLineClamp: 2,
+                  WebkitBoxOrient: 'vertical',
+                  overflow: 'hidden',
+                }}
+              >
+                {description}
+              </Typography>
+            )}
+          </Box>
+        </Box>
+
+        {/* Garanties — discrètes */}
+        <Stack
+          direction="row"
+          spacing={{ xs: 1.5, md: 3 }}
+          useFlexGap
+          flexWrap="wrap"
+          sx={{ mt: 1.5, color: SHOP.muted }}
+        >
+          {[
+            { icon: <LocalShippingOutlinedIcon sx={{ fontSize: 16 }} />, text: tr('Livraison ou retrait') },
+            { icon: <VerifiedUserOutlinedIcon sx={{ fontSize: 16 }} />, text: tr('Commande sécurisée') },
+            ...(shop.address ? [{ icon: <PlaceOutlinedIcon sx={{ fontSize: 16 }} />, text: shop.address }] : []),
+          ].map((item) => (
+            <Stack
+              key={item.text}
+              direction="row"
+              spacing={0.6}
+              alignItems="center"
+              sx={{ minWidth: 0, display: item.text === shop.address ? { xs: 'none', sm: 'flex' } : 'flex' }}
+            >
+              <Box sx={{ color: primary, display: 'flex' }}>{item.icon}</Box>
+              <Typography noWrap sx={{ fontSize: '0.75rem', fontWeight: 600, maxWidth: 220 }}>{item.text}</Typography>
+            </Stack>
+          ))}
+        </Stack>
+
+        <Box sx={{ mt: { xs: 1.5, md: 2 } }}>{nav}</Box>
+      </Container>
+
+      <Container
+        component="main"
+        maxWidth="lg"
+        sx={{ px: { xs: 2, sm: 3 }, pt: { xs: 2, md: 2.5 }, pb: { xs: 12, md: 6 }, flex: 1 }}
+      >
+        {children}
+      </Container>
+
+      <Box component="footer" sx={{ mt: 'auto' }}>
+        <Box sx={{ bgcolor: '#fff', borderTop: '1px solid', borderColor: SHOP.line, py: 3 }}>
+          <Container maxWidth="lg" sx={{ px: { xs: 2, sm: 3 } }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} justifyContent="space-between" alignItems={{ sm: 'center' }}>
+              <Box>
+                <Typography sx={{ fontWeight: 800, color: SHOP.ink }}>{shop.name}</Typography>
+                {shop.address && (
+                  <Typography sx={{ fontSize: '0.82rem', color: SHOP.muted, mt: 0.25 }}>{shop.address}</Typography>
+                )}
+              </Box>
+              <Stack direction="row" spacing={2.5} sx={{ color: SHOP.muted }}>
                 {shop.phone && (
-                  <IconButton
-                    href={`tel:${shop.phone}`}
-                    sx={{
-                      bgcolor: alpha('#fff', 0.16),
-                      color: '#fff',
-                      border: `1px solid ${alpha('#fff', 0.25)}`,
-                      '&:hover': { bgcolor: alpha('#fff', 0.28) },
-                    }}
-                  >
-                    <PhoneIcon />
-                  </IconButton>
+                  <Stack component="a" href={`tel:${shop.phone}`} direction="row" spacing={0.75} alignItems="center" sx={{ color: 'inherit', textDecoration: 'none', fontSize: '0.85rem', '&:hover': { color: primary } }}>
+                    <PhoneOutlinedIcon sx={{ fontSize: 17 }} /> <span>{shop.phone}</span>
+                  </Stack>
                 )}
-                {shop.whatsapp && (
-                  <IconButton
-                    href={`https://wa.me/${shop.whatsapp.replace(/\D/g, '')}`}
-                    target="_blank"
-                    sx={{
-                      bgcolor: alpha('#fff', 0.16),
-                      color: '#fff',
-                      border: `1px solid ${alpha('#fff', 0.25)}`,
-                      '&:hover': { bgcolor: alpha('#fff', 0.28) },
-                    }}
-                  >
-                    <WhatsAppIcon />
-                  </IconButton>
+                {whatsappHref && (
+                  <Stack component="a" href={whatsappHref} target="_blank" rel="noopener" direction="row" spacing={0.75} alignItems="center" sx={{ color: 'inherit', textDecoration: 'none', fontSize: '0.85rem', '&:hover': { color: '#128C7E' } }}>
+                    <WhatsAppIcon sx={{ fontSize: 17 }} /> <span>WhatsApp</span>
+                  </Stack>
                 )}
-                <IconButton
-                  onClick={onCartOpen}
-                  sx={{
-                    bgcolor: alpha('#fff', 0.22),
-                    color: '#fff',
-                    border: `1px solid ${alpha('#fff', 0.35)}`,
-                    '&:hover': { bgcolor: alpha('#fff', 0.35) },
-                  }}
-                >
-                  <Badge badgeContent={cartCount} color="error">
-                    <ShoppingCartOutlinedIcon />
-                  </Badge>
-                </IconButton>
+                {shop.hours && (
+                  <Stack direction="row" spacing={0.75} alignItems="center" sx={{ fontSize: '0.85rem', display: { xs: 'none', md: 'flex' } }}>
+                    <AccessTimeIcon sx={{ fontSize: 17 }} /> <span>{shop.hours}</span>
+                  </Stack>
+                )}
               </Stack>
             </Stack>
           </Container>
         </Box>
-      </Box>
-
-      {/* Trust strip */}
-      <Box
-        sx={{
-          bgcolor: '#fff',
-          borderBottom: '1px solid',
-          borderColor: alpha(SHOP.cyan, 0.2),
-          py: 1.25,
-          backgroundImage: `linear-gradient(90deg, ${alpha(SHOP.ice, 0.9)} 0%, #fff 40%, ${alpha(SHOP.mist, 0.8)} 100%)`,
-        }}
-      >
-        <Container maxWidth="lg">
-          <Stack
-            direction="row"
-            spacing={{ xs: 2, md: 4 }}
-            justifyContent="center"
-            flexWrap="wrap"
-            useFlexGap
-          >
-            {[
-              { icon: <LocalShippingOutlinedIcon fontSize="small" />, text: 'Livraison ou retrait' },
-              { icon: <VerifiedUserOutlinedIcon fontSize="small" />, text: 'Commande sécurisée' },
-              { icon: <SupportAgentOutlinedIcon fontSize="small" />, text: 'Support WhatsApp' },
-            ].map((item) => (
-              <Stack key={item.text} direction="row" spacing={0.75} alignItems="center" sx={{ color: 'text.secondary' }}>
-                <Box sx={{ color: SHOP.cyan, display: 'flex' }}>{item.icon}</Box>
-                <Typography variant="caption" fontWeight={600}>{tr(item.text)}</Typography>
-              </Stack>
-            ))}
-          </Stack>
-        </Container>
-      </Box>
-
-      {/* Sticky search + nav */}
-      <AppBar
-        position="sticky"
-        elevation={0}
-        sx={{
-          bgcolor: alpha('#fff', 0.96),
-          backdropFilter: 'blur(10px)',
-          color: 'text.primary',
-          borderBottom: `1px solid ${alpha(SHOP.cyan, 0.18)}`,
-        }}
-      >
-        <Container maxWidth="lg" disableGutters sx={{ px: { xs: 1, sm: 2 } }}>
-          <Toolbar disableGutters sx={{ flexDirection: 'column', alignItems: 'stretch', py: 1, gap: 1 }}>
-            {showSearch && (
-              <TextField
-                size="small"
-                fullWidth
-                placeholder={tr('Rechercher un produit, une référence ou un code-barres…')}
-                value={search}
-                onChange={(e) => onSearchChange(e.target.value)}
-                sx={{
-                  '& .MuiOutlinedInput-root': {
-                    borderRadius: 2,
-                    bgcolor: SHOP.ice,
-                    '& fieldset': { borderColor: 'transparent' },
-                    '&:hover fieldset': { borderColor: alpha(SHOP.cyan, 0.35) },
-                    '&.Mui-focused fieldset': { borderColor: primary },
-                  },
-                }}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon sx={{ color: SHOP.cyan }} />
-                    </InputAdornment>
-                  ),
-                }}
-              />
-            )}
-            {nav}
-          </Toolbar>
-        </Container>
-      </AppBar>
-
-      <Container maxWidth="lg" sx={{ py: 3, flex: 1, pb: { xs: 10, md: 4 } }}>
-        {children}
-      </Container>
-
-      {/* Footer avec Stokeya bien visible */}
-      <Box
-        component="footer"
-        sx={{
-          mt: 'auto',
-          background: `linear-gradient(160deg, ${SHOP.ink} 0%, ${SHOP.primaryDeep} 55%, ${SHOP.cyan} 100%)`,
-          color: '#fff',
-          pt: 4,
-          pb: 3,
-        }}
-      >
-        <Container maxWidth="lg">
-          <Stack spacing={3}>
-            <Stack
-              direction={{ xs: 'column', md: 'row' }}
-              spacing={3}
-              justifyContent="space-between"
-              alignItems={{ xs: 'flex-start', md: 'center' }}
-            >
-              <Box>
-                <Typography variant="subtitle1" fontWeight={800} sx={{ letterSpacing: '-0.01em' }}>
-                  {shop.name}
-                </Typography>
-                {shop.address && (
-                  <Typography variant="body2" sx={{ opacity: 0.8, mt: 0.5, maxWidth: 360 }}>
-                    {shop.address}
-                  </Typography>
-                )}
-                {shop.phone && (
-                  <Typography variant="body2" sx={{ opacity: 0.85, mt: 0.75 }}>
-                    {shop.phone}
-                  </Typography>
-                )}
-              </Box>
-              <Box
-                sx={{
-                  px: 2.5,
-                  py: 2,
-                  borderRadius: 2,
-                  bgcolor: alpha('#fff', 0.1),
-                  border: `1px solid ${alpha('#fff', 0.22)}`,
-                  backdropFilter: 'blur(6px)',
-                }}
-              >
-                <Typography
-                  variant="caption"
-                  sx={{
-                    display: 'block',
-                    mb: 1,
-                    opacity: 0.75,
-                    letterSpacing: '0.08em',
-                    textTransform: 'uppercase',
-                    fontWeight: 600,
-                    fontSize: '0.65rem',
-                  }}
-                >
-                  {tr('Propulsé par')}
-                </Typography>
-                <StokeyaMark size={48} light />
-              </Box>
-            </Stack>
-
-            <Box sx={{ borderTop: `1px solid ${alpha('#fff', 0.15)}`, pt: 2 }}>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between" alignItems={{ sm: 'center' }}>
-                <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                  © {new Date().getFullYear()} {shop.name}
-                </Typography>
-                <Link
-                  href="mailto:inventratechnologies@gmail.com"
-                  underline="hover"
-                  sx={{ color: SHOP.mint, fontSize: '0.75rem', fontWeight: 600 }}
-                >
-                  inventratechnologies@gmail.com
-                </Link>
-              </Stack>
-            </Box>
-          </Stack>
-        </Container>
+        <Box sx={{ pb: { xs: 9, md: 0 } }}>
+          <SiteFooter />
+        </Box>
       </Box>
     </Box>
   );

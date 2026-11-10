@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
+from django.core.mail import send_mail
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework import serializers, status
@@ -8,6 +9,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from django.conf import settings
+
+from common.throttles import PasswordResetRateThrottle
 
 User = get_user_model()
 
@@ -30,21 +33,38 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
 
 class PasswordResetRequestView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [PasswordResetRateThrottle]
 
     def post(self, request):
         serializer = PasswordResetRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data['email'].lower()
+        payload = {'message': 'Si ce compte existe, un lien de réinitialisation a été envoyé.'}
 
         try:
             user = User.objects.get(email__iexact=email, is_active=True)
         except User.DoesNotExist:
-            return Response({'message': 'Si ce compte existe, un lien de réinitialisation a été envoyé.'})
+            return Response(payload)
 
         uid = urlsafe_base64_encode(force_bytes(user.pk))
         token = default_token_generator.make_token(user)
-
-        payload = {'message': 'Si ce compte existe, un lien de réinitialisation a été envoyé.'}
+        frontend = (getattr(settings, 'FRONTEND_URL', '') or 'https://stokeya.com').rstrip('/')
+        link = f'{frontend}/forgot-password?uid={uid}&token={token}'
+        if getattr(settings, 'EMAIL_HOST', ''):
+            try:
+                send_mail(
+                    'Réinitialisation du mot de passe Stokeya',
+                    (
+                        'Cliquez sur ce lien pour choisir un nouveau mot de passe :\n'
+                        f'{link}\n\n'
+                        'Si vous n\'êtes pas à l\'origine de cette demande, ignorez cet e-mail.'
+                    ),
+                    settings.DEFAULT_FROM_EMAIL,
+                    [user.email],
+                    fail_silently=True,
+                )
+            except Exception:
+                pass
         if settings.DEBUG:
             payload['reset'] = {'uid': uid, 'token': token}
 
@@ -53,6 +73,7 @@ class PasswordResetRequestView(APIView):
 
 class PasswordResetConfirmView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [PasswordResetRateThrottle]
 
     def post(self, request):
         serializer = PasswordResetConfirmSerializer(data=request.data)

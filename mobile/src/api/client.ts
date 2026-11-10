@@ -1,38 +1,147 @@
 import axios from 'axios';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { API_BASE_URL } from '../config/api';
 import { cacheInvalidate } from './cache';
+import {
+  isAllowedWriteUrl,
+  isSubscriptionExpiredError,
+  isWriteLocked,
+  notifySubscriptionExpired,
+} from '../subscription/lock';
 
 const TOKEN_KEY = 'stokeya_access_token';
 const REFRESH_KEY = 'stokeya_refresh_token';
+const USER_CACHE_KEY = 'stokeya_user_cache';
+const SECURE_OPTS = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK };
 
 let accessTokenMem: string | null | undefined;
 let refreshTokenMem: string | null | undefined;
+let refreshInFlight: Promise<string | null> | null = null;
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
   headers: { 'Content-Type': 'application/json' },
-  timeout: 15000,
+  timeout: 20000,
 });
+
+async function persistValue(key: string, value: string) {
+  try {
+    await SecureStore.setItemAsync(key, value, SECURE_OPTS);
+  } catch {
+    /* SecureStore can fail on some devices; AsyncStorage is the fallback. */
+  }
+  try {
+    await AsyncStorage.setItem(key, value);
+  } catch {
+    /* ignore */
+  }
+}
+
+async function readValue(key: string): Promise<string | null> {
+  try {
+    const secure = await SecureStore.getItemAsync(key);
+    if (secure) return secure;
+  } catch {
+    /* ignore */
+  }
+  try {
+    return await AsyncStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+async function deleteValue(key: string) {
+  try {
+    await SecureStore.deleteItemAsync(key);
+  } catch {
+    /* ignore */
+  }
+  try {
+    await AsyncStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+}
 
 async function readAccessToken() {
   if (accessTokenMem === undefined) {
-    accessTokenMem = await SecureStore.getItemAsync(TOKEN_KEY);
+    accessTokenMem = await readValue(TOKEN_KEY);
   }
   return accessTokenMem;
 }
 
 async function readRefreshToken() {
   if (refreshTokenMem === undefined) {
-    refreshTokenMem = await SecureStore.getItemAsync(REFRESH_KEY);
+    refreshTokenMem = await readValue(REFRESH_KEY);
   }
   return refreshTokenMem;
+}
+
+function tokenExpiresAt(token: string | null | undefined): number | null {
+  if (!token) return null;
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshAccessToken(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+  const refresh = await readRefreshToken();
+  if (!refresh) return null;
+  refreshInFlight = (async () => {
+    try {
+      const { data } = await axios.post(`${API_BASE_URL}/auth/refresh/`, { refresh }, { timeout: 20000 });
+      if (data?.access) {
+        accessTokenMem = data.access;
+        await persistValue(TOKEN_KEY, data.access);
+        if (data.refresh) {
+          refreshTokenMem = data.refresh;
+          await persistValue(REFRESH_KEY, data.refresh);
+        }
+        return data.access as string;
+      }
+      return null;
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 401) {
+        await clearTokens();
+      }
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
+export async function keepSessionAlive() {
+  const access = await readAccessToken();
+  const refresh = await readRefreshToken();
+  if (!refresh) return;
+  const exp = tokenExpiresAt(access);
+  const soon = Date.now() + 12 * 60 * 60 * 1000;
+  if (!access || !exp || exp < soon) {
+    await refreshAccessToken();
+  }
 }
 
 api.interceptors.request.use(async (config) => {
   const token = await readAccessToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+  const method = (config.method || 'get').toLowerCase();
+  const url = `${config.baseURL || ''}${config.url || ''}`;
+  const body = config.data && typeof config.data === 'object' ? config.data as Record<string, unknown> : {};
+  const subscriptionCheckout = url.includes('/payments/saspay/checkout/') && !body.sale_id;
+  if (isWriteLocked() && !isAllowedWriteUrl(url, method) && !subscriptionCheckout) {
+    notifySubscriptionExpired();
+    return Promise.reject(new axios.CanceledError('subscription_expired'));
   }
   return config;
 });
@@ -41,40 +150,62 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const original = error.config;
-    if (error.response?.status === 401 && !original._retry) {
+    if (error.response?.status === 401 && original && !original._retry) {
       original._retry = true;
-      const refresh = await readRefreshToken();
-      if (refresh) {
-        try {
-          const { data } = await axios.post(`${API_BASE_URL}/auth/refresh/`, { refresh });
-          accessTokenMem = data.access;
-          await SecureStore.setItemAsync(TOKEN_KEY, data.access);
-          original.headers.Authorization = `Bearer ${data.access}`;
-          return api(original);
-        } catch {
-          await clearTokens();
-        }
+      const access = await refreshAccessToken();
+      if (access) {
+        original.headers.Authorization = `Bearer ${access}`;
+        return api(original);
       }
     }
+    if (isSubscriptionExpiredError(error)) {
+      notifySubscriptionExpired();
+    }
     return Promise.reject(error);
-  }
+  },
 );
 
 export async function saveTokens(access: string, refresh: string) {
   accessTokenMem = access;
   refreshTokenMem = refresh;
-  await SecureStore.setItemAsync(TOKEN_KEY, access);
-  await SecureStore.setItemAsync(REFRESH_KEY, refresh);
+  await persistValue(TOKEN_KEY, access);
+  await persistValue(REFRESH_KEY, refresh);
 }
 
 export async function clearTokens() {
   accessTokenMem = null;
   refreshTokenMem = null;
   cacheInvalidate();
-  await SecureStore.deleteItemAsync(TOKEN_KEY);
-  await SecureStore.deleteItemAsync(REFRESH_KEY);
+  await deleteValue(TOKEN_KEY);
+  await deleteValue(REFRESH_KEY);
+  await deleteValue(USER_CACHE_KEY);
+}
+
+export async function cacheUser(user: unknown) {
+  try {
+    await AsyncStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function readCachedUser<T>(): Promise<T | null> {
+  try {
+    const raw = await AsyncStorage.getItem(USER_CACHE_KEY);
+    return raw ? JSON.parse(raw) as T : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function getAccessToken() {
   return readAccessToken();
+}
+
+export async function getRefreshToken() {
+  return readRefreshToken();
+}
+
+export async function hasPersistedSession() {
+  return Boolean((await readAccessToken()) || (await readRefreshToken()));
 }

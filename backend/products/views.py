@@ -8,9 +8,11 @@ from rest_framework.response import Response
 
 from common.mixins import CompanyQuerysetMixin
 from common.permissions import IsCompanyMember
+from common.uploads import validate_uploaded_image
 from companies import limits
 from inventory.models import StockLevel, StockMovement
 from . import import_service
+from . import gallery as product_gallery
 from .models import Product, ProductBatch, ProductImportBatch
 from .serializers import ProductBatchSerializer, ProductSerializer
 
@@ -21,7 +23,7 @@ class ProductViewSet(CompanyQuerysetMixin, viewsets.ModelViewSet):
     serializer_class = ProductSerializer
     queryset = Product.objects.select_related(
         'category', 'brand', 'unit'
-    ).prefetch_related('barcodes', 'stock_levels', 'product_tags__tag')
+    ).prefetch_related('barcodes', 'stock_levels', 'product_tags__tag', 'gallery')
     search_fields = ['name', 'sku', 'barcodes__code']
     filterset_fields = ['category', 'brand', 'is_active']
     ordering_fields = ['name', 'sale_price', 'created_at']
@@ -286,8 +288,48 @@ class ProductViewSet(CompanyQuerysetMixin, viewsets.ModelViewSet):
         image = request.FILES.get('image')
         if not image:
             return Response({'detail': 'Aucune image fournie (champ "image").'}, status=400)
-        product.image = image
-        product.save(update_fields=['image'])
+        try:
+            validate_uploaded_image(image)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=400)
+        product_gallery.replace_main_image(product, image)
+        product.refresh_from_db()
+        return Response(self.get_serializer(product).data)
+
+    @action(
+        detail=True,
+        methods=['post'],
+        url_path='gallery',
+        parser_classes=[MultiPartParser, FormParser],
+    )
+    def add_gallery_image(self, request, pk=None):
+        product = self.get_object()
+        image = request.FILES.get('image')
+        if not image:
+            return Response({'detail': 'Aucune image fournie (champ "image").'}, status=400)
+        try:
+            validate_uploaded_image(image)
+            product_gallery.add_gallery_image(product, image)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=400)
+        product.refresh_from_db()
+        return Response(self.get_serializer(product).data, status=201)
+
+    @action(detail=True, methods=['post'], url_path='gallery/reorder')
+    def reorder_gallery(self, request, pk=None):
+        product = self.get_object()
+        ids = request.data.get('ids') or []
+        if not isinstance(ids, list):
+            return Response({'detail': 'ids doit être une liste.'}, status=400)
+        product_gallery.reorder_gallery(product, ids)
+        product.refresh_from_db()
+        return Response(self.get_serializer(product).data)
+
+    @action(detail=True, methods=['delete'], url_path='gallery/(?P<image_id>[0-9]+)')
+    def delete_gallery_image(self, request, pk=None, image_id=None):
+        product = self.get_object()
+        product_gallery.delete_gallery_image(product, image_id)
+        product.refresh_from_db()
         return Response(self.get_serializer(product).data)
 
 

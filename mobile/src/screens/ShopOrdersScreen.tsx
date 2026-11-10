@@ -13,6 +13,7 @@ import {
   type ShopOrder,
 } from '../api/shop';
 import { getApiErrorMessage } from '../api/errors';
+import { fetchSubscription, hasFeature } from '../api/subscription';
 import { colors, spacing } from '../theme/colors';
 
 export default function ShopOrdersScreen() {
@@ -23,6 +24,7 @@ export default function ShopOrdersScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [savingId, setSavingId] = useState<number | null>(null);
   const [menuOrderId, setMenuOrderId] = useState<number | null>(null);
+  const [shopAccessible, setShopAccessible] = useState(true);
 
   const load = useCallback(async (status?: string) => {
     try {
@@ -37,6 +39,12 @@ export default function ShopOrdersScreen() {
     load(statusFilter || undefined).finally(() => setLoading(false));
   }, [statusFilter, load]);
 
+  useEffect(() => {
+    fetchSubscription()
+      .then((s) => setShopAccessible(hasFeature(s, 'online_shop')))
+      .catch(() => setShopAccessible(false));
+  }, []);
+
   const handleRefresh = async () => {
     setRefreshing(true);
     await load(statusFilter || undefined);
@@ -44,6 +52,13 @@ export default function ShopOrdersScreen() {
   };
 
   const changeStatus = async (id: number, status: string) => {
+    if (!shopAccessible) {
+      Alert.alert(
+        'Boutique fermée',
+        'Renouvelez votre abonnement ou passez au pack Business pour consulter et traiter les commandes.',
+      );
+      return;
+    }
     setMenuOrderId(null);
     setSavingId(id);
     try {
@@ -82,6 +97,12 @@ export default function ShopOrdersScreen() {
         </ScrollView>
       </View>
 
+      {!shopAccessible ? (
+        <Text style={styles.lockBanner}>
+          Vous voyez les notifications, mais le détail des commandes est verrouillé tant que la boutique en ligne n’est pas active.
+        </Text>
+      ) : null}
+
       {loading ? (
         <ActivityIndicator style={styles.loader} size="large" color={colors.primary} />
       ) : (
@@ -102,9 +123,18 @@ export default function ShopOrdersScreen() {
                     anchor={
                       <Chip
                         compact
-                        disabled={savingId === item.id}
+                        disabled={savingId === item.id || !shopAccessible}
                         icon={savingId === item.id ? 'loading' : undefined}
-                        onPress={() => setMenuOrderId(item.id)}
+                        onPress={() => {
+                          if (!shopAccessible) {
+                            Alert.alert(
+                              'Boutique fermée',
+                              'Renouvelez votre abonnement ou passez au pack Business pour consulter et traiter les commandes.',
+                            );
+                            return;
+                          }
+                          setMenuOrderId(item.id);
+                        }}
                         style={[styles.statusChip, { backgroundColor: SHOP_ORDER_STATUS_COLORS[item.status] || colors.primary }]}
                         textStyle={styles.statusChipText}
                       >
@@ -117,14 +147,17 @@ export default function ShopOrdersScreen() {
                     ))}
                   </Menu>
                 </View>
-                <Text variant="bodyMedium" style={styles.customer}>{item.customer_name} · {item.customer_phone}</Text>
-                <Text variant="bodySmall" style={styles.meta}>
-                  {item.branch_name || 'Boutique'} · {item.items_count} article(s) · {item.delivery_method === 'delivery' ? 'Livraison' : 'Retrait'}
+                <Text variant="bodyMedium" style={styles.customer}>
+                  {shopAccessible ? `${item.customer_name} · ${item.customer_phone}` : item.customer_name}
                 </Text>
-                {item.customer_address ? (
+                <Text variant="bodySmall" style={styles.meta}>
+                  {item.branch_name || 'Boutique'} · {item.items_count} article(s)
+                  {shopAccessible ? ` · ${item.delivery_method === 'delivery' ? 'Livraison' : 'Retrait'}` : ''}
+                </Text>
+                {shopAccessible && item.customer_address ? (
                   <Text variant="bodySmall" style={styles.meta}>{item.customer_address}</Text>
                 ) : null}
-                {item.notes ? <Text variant="bodySmall" style={styles.meta}>Note : {item.notes}</Text> : null}
+                {shopAccessible && item.notes ? <Text variant="bodySmall" style={styles.meta}>Note : {item.notes}</Text> : null}
                 <View style={styles.rowBetween}>
                   <Text variant="bodySmall" style={styles.meta}>
                     {new Date(item.created_at).toLocaleString('fr-FR')}
@@ -158,4 +191,9 @@ const styles = StyleSheet.create({
   meta: { color: colors.textMuted, marginTop: 2 },
   total: { color: colors.primary, fontWeight: '700' },
   empty: { textAlign: 'center', color: colors.textMuted, marginTop: 32 },
+  lockBanner: {
+    color: colors.textMuted,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
 });

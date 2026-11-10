@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Button, Link, Stack, TextField } from '@mui/material';
 import AuthShell from '../components/AuthShell';
 import { confirmPasswordReset, requestPasswordReset } from '../api/auth';
@@ -9,6 +9,7 @@ import { useLocale } from '../locale/useLocale';
 export default function ForgotPasswordPage() {
   const { tr, version } = useLocale();
   void version;
+  const [params] = useSearchParams();
   const [email, setEmail] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -18,6 +19,12 @@ export default function ForgotPasswordPage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    const uid = params.get('uid');
+    const token = params.get('token');
+    if (uid && token) setResetToken({ uid, token });
+  }, [params]);
 
   const requestReset = async (e: FormEvent) => {
     e.preventDefault();

@@ -70,9 +70,9 @@ class ProductBatchSerializer(serializers.ModelSerializer):
 
 class ProductSerializer(serializers.ModelSerializer):
     barcodes = BarcodeSerializer(many=True, required=False)
-    category_name = serializers.CharField(source='category.name', read_only=True)
-    brand_name = serializers.CharField(source='brand.name', read_only=True)
-    unit_name = serializers.CharField(source='unit.name', read_only=True)
+    category_name = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    brand_name = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    unit_name = serializers.CharField(required=False, allow_blank=True)
     total_stock = serializers.SerializerMethodField()
     stock_status = serializers.SerializerMethodField()
     initial_stock = serializers.DecimalField(
@@ -88,6 +88,7 @@ class ProductSerializer(serializers.ModelSerializer):
         child=serializers.IntegerField(), required=False, write_only=True,
     )
     tags = serializers.SerializerMethodField()
+    images = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
@@ -96,12 +97,25 @@ class ProductSerializer(serializers.ModelSerializer):
             'brand', 'brand_name', 'unit', 'unit_name', 'purchase_price',
             'sale_price', 'wholesale_price', 'wholesale_min_qty',
             'wholesale_discount_type', 'wholesale_discount_value',
-            'tax_rate', 'min_stock', 'max_stock', 'image',
+            'packaging', 'attributes',
+            'tax_rate', 'min_stock', 'max_stock', 'image', 'images',
             'track_batches', 'is_active', 'barcodes', 'total_stock', 'stock_status',
             'initial_stock', 'stock_quantity', 'warehouse',
             'tag_ids', 'tags', 'created_at', 'updated_at',
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at', 'images']
+        extra_kwargs = {
+            'unit': {'required': False, 'allow_null': True},
+            'brand': {'required': False, 'allow_null': True},
+            'category': {'required': False, 'allow_null': True},
+        }
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['unit_name'] = instance.unit.name if instance.unit_id else ''
+        data['brand_name'] = instance.brand.name if instance.brand_id else ''
+        data['category_name'] = instance.category.name if instance.category_id else ''
+        return data
 
     def get_total_stock(self, obj):
         total = sum(
@@ -130,6 +144,31 @@ class ProductSerializer(serializers.ModelSerializer):
         )
         return classify_stock(total, obj.min_stock, self._avg_stock())
 
+    def get_images(self, obj):
+        request = self.context.get('request')
+
+        def abs_url(file_field):
+            if not file_field:
+                return None
+            url = file_field.url
+            if request:
+                return request.build_absolute_uri(url)
+            return url
+
+        items = []
+        gallery = getattr(obj, '_prefetched_objects_cache', {}).get('gallery')
+        iterable = gallery if gallery is not None else obj.gallery.all()
+        for item in iterable:
+            url = abs_url(item.image)
+            if url:
+                items.append({'id': item.id, 'url': url, 'position': item.position})
+        if items:
+            return items
+        url = abs_url(obj.image)
+        if url:
+            return [{'id': None, 'url': url, 'position': 0}]
+        return []
+
     def get_tags(self, obj):
         tags = getattr(obj, '_prefetched_objects_cache', {}).get('product_tags')
         iterable = tags if tags is not None else obj.product_tags.all()
@@ -137,6 +176,38 @@ class ProductSerializer(serializers.ModelSerializer):
             {'id': pt.tag_id, 'name': pt.tag.name, 'color': pt.tag.color}
             for pt in iterable
         ]
+
+    def validate_attributes(self, value):
+        if value in (None, ''):
+            return []
+        if not isinstance(value, list):
+            raise serializers.ValidationError('Format d’attributs invalide.')
+        cleaned = []
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get('name') or '').strip()[:80]
+            values_raw = item.get('values') or []
+            if not name:
+                continue
+            if not isinstance(values_raw, (list, tuple)):
+                raise serializers.ValidationError(
+                    f'Les valeurs de « {name} » doivent être une liste.'
+                )
+            values = []
+            seen = set()
+            for raw in values_raw:
+                text = str(raw or '').strip()[:80]
+                if not text:
+                    continue
+                key = text.casefold()
+                if key in seen:
+                    continue
+                seen.add(key)
+                values.append(text)
+            if values:
+                cleaned.append({'name': name, 'values': values})
+        return cleaned
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -166,6 +237,20 @@ class ProductSerializer(serializers.ModelSerializer):
         elif 'wholesale_price' in attrs or 'wholesale_discount_value' in attrs:
             if not wprice and not dval:
                 attrs['wholesale_price'] = None
+        request = self.context.get('request')
+        company = getattr(getattr(request, 'user', None), 'company', None)
+        unit_name = attrs.pop('unit_name', None)
+        if not attrs.get('unit') and (unit_name or self.instance is None):
+            from common.catalog_seed import resolve_product_unit
+            attrs['unit'] = resolve_product_unit(company, unit_name)
+        brand_name = attrs.pop('brand_name', None)
+        if not attrs.get('brand') and brand_name:
+            from common.catalog_seed import resolve_product_brand
+            attrs['brand'] = resolve_product_brand(company, brand_name)
+        category_name = attrs.pop('category_name', None)
+        if not attrs.get('category') and category_name:
+            from common.catalog_seed import resolve_product_category
+            attrs['category'] = resolve_product_category(company, category_name)
         return attrs
 
     def validate_warehouse(self, warehouse):

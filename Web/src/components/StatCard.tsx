@@ -46,7 +46,7 @@ export default function StatCard({
         },
       }}
     >
-      <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
+      <CardContent sx={{ py: { xs: 1.5, sm: 2 }, px: { xs: 1.5, sm: 2 }, '&:last-child': { pb: { xs: 1.5, sm: 2 } } }}>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <Box sx={{ minWidth: 0, flex: 1, overflow: 'hidden' }}>
             <Typography
@@ -54,7 +54,12 @@ export default function StatCard({
               color="text.secondary"
               fontWeight={500}
               noWrap
-              sx={{ textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block' }}
+              sx={{
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+                display: 'block',
+                fontSize: { xs: '0.65rem', sm: '0.75rem' },
+              }}
             >
               {label}
             </Typography>
@@ -69,6 +74,7 @@ export default function StatCard({
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
                   cursor: 'default',
+                  fontSize: { xs: '1rem', sm: '1.35rem' },
                 }}
               >
                 {display}
@@ -88,8 +94,8 @@ export default function StatCard({
           {icon && (
             <Box
               sx={{
-                width: 44,
-                height: 44,
+                width: { xs: 34, sm: 44 },
+                height: { xs: 34, sm: 44 },
                 borderRadius: 2,
                 display: 'flex',
                 alignItems: 'center',
@@ -99,6 +105,7 @@ export default function StatCard({
                 flexShrink: 0,
                 ml: 1,
                 transition: 'transform 0.25s ease',
+                '& .MuiSvgIcon-root': { fontSize: { xs: 18, sm: 24 } },
                 '.MuiCard-root:hover &': {
                   animation: `${softPulse} 1.2s ease infinite`,
                 },

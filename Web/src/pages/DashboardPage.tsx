@@ -215,18 +215,18 @@ export default function DashboardPage() {
         </Box>
       </Box>
 
-      {/* KPIs CA */}
-      <Grid container spacing={2} sx={{ mb: 2 }}>
-        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+      {/* KPIs CA — 2 colonnes sur mobile, 4 sur desktop */}
+      <Grid container spacing={{ xs: 1.25, sm: 2 }} sx={{ mb: 2 }}>
+        <Grid size={{ xs: 6, sm: 6, md: 3 }}>
           <StatCard index={0} label={tr("CA aujourd'hui")} value={formatCurrency(data?.revenue_today)} icon={<PaidIcon />} />
         </Grid>
-        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+        <Grid size={{ xs: 6, sm: 6, md: 3 }}>
           <StatCard index={1} label={tr('CA du mois')} value={formatCurrency(data?.revenue_month)} icon={<TrendingUpIcon />} color={BRAND.primaryDark} />
         </Grid>
-        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+        <Grid size={{ xs: 6, sm: 6, md: 3 }}>
           <StatCard index={2} label={tr('Ventes du jour')} value={formatNumber(data?.sales_count_today ?? 0)} icon={<ReceiptIcon />} color={BRAND.coral} />
         </Grid>
-        <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+        <Grid size={{ xs: 6, sm: 6, md: 3 }}>
           <StatCard index={3} label={tr('Produits actifs')} value={formatNumber(data?.products_count ?? 0)} icon={<Inventory2Icon />} color={BRAND.sky} />
         </Grid>
       </Grid>
@@ -243,7 +243,7 @@ export default function DashboardPage() {
                 const kindLabel = site.kind === 'main' ? tr('Boutique principale') : site.kind === 'pos' ? tr('Point de vente') : tr('Entrepôt');
                 const needsRestock = site.pending_requests > 0;
                 return (
-                  <Grid size={{ xs: 12, sm: 6, md: 4 }} key={site.warehouse_id}>
+                  <Grid size={{ xs: 6, sm: 6, md: 4 }} key={site.warehouse_id}>
                     <Card
                       variant="outlined"
                       sx={{

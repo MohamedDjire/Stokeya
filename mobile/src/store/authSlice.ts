@@ -1,12 +1,6 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
 import * as authApi from '../api/auth';
-import { getAccessToken } from '../api/client';
-import { getApiErrorMessage } from '../api/errors';
-import type { User } from '../api/auth';
-
-import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
-import * as authApi from '../api/auth';
-import { getAccessToken } from '../api/client';
+import { cacheUser, hasPersistedSession, readCachedUser } from '../api/client';
 import { getApiErrorMessage } from '../api/errors';
 import type { User } from '../api/auth';
 
@@ -26,28 +20,15 @@ const initialState: AuthState = {
   error: null,
 };
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timeout')), ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      },
-    );
-  });
-}
-
 export const bootstrapAuth = createAsyncThunk('auth/bootstrap', async () => {
-  const token = await withTimeout(getAccessToken(), 2500).catch(() => null);
-  if (!token) return null;
+  if (!(await hasPersistedSession())) return null;
   try {
-    return await withTimeout(authApi.fetchMe(), 5000);
+    const user = await authApi.fetchMe();
+    await cacheUser(user);
+    return user;
   } catch {
+    const cached = await readCachedUser<User>();
+    if (cached) return cached;
     return null;
   }
 });
@@ -57,7 +38,9 @@ export const login = createAsyncThunk(
   async ({ email, password }: { email: string; password: string }, { rejectWithValue }) => {
     try {
       await authApi.login(email, password);
-      return authApi.fetchMe();
+      const user = await authApi.fetchMe();
+      await cacheUser(user);
+      return user;
     } catch (err: unknown) {
       return rejectWithValue(getApiErrorMessage(err, 'Connexion impossible.'));
     }

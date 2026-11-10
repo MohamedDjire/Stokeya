@@ -46,6 +46,7 @@ export const fr: MessageTree = {
     users: 'Utilisateurs',
     preferences: 'Préférences',
     subscription: 'Abonnement',
+    platformAdmin: 'Admin plateforme',
   },
   prefs: {
     title: 'Préférences',
@@ -138,6 +139,7 @@ export const en: MessageTree = {
     users: 'Users',
     preferences: 'Preferences',
     subscription: 'Subscription',
+    platformAdmin: 'Platform admin',
   },
   prefs: {
     title: 'Preferences',
@@ -230,6 +232,7 @@ export const ar: MessageTree = {
     users: 'المستخدمون',
     preferences: 'الإعدادات',
     subscription: 'الاشتراك',
+    platformAdmin: 'إدارة المنصة',
   },
   prefs: {
     title: 'الإعدادات',

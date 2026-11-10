@@ -1,3 +1,6 @@
+import hmac
+
+from django.conf import settings
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -11,16 +14,29 @@ from . import wave_service
 from .models import PaymentProvider, SubscriptionWaveCheckout, WaveCheckout
 
 
+def _instruction_text(value):
+    if isinstance(value, list):
+        return ' '.join(str(item).strip() for item in value if str(item).strip())
+    if isinstance(value, str):
+        return value.strip()
+    return ''
+
+
 class WaveCheckoutSerializer(serializers.ModelSerializer):
     launch_url = serializers.CharField(source='wave_launch_url', read_only=True)
     provider_label = serializers.SerializerMethodField()
+    instructions = serializers.SerializerMethodField()
 
     class Meta:
         model = WaveCheckout
         fields = [
             'id', 'provider', 'provider_label', 'session_id', 'client_reference',
-            'amount', 'currency', 'wave_launch_url', 'launch_url', 'status', 'created_at',
+            'amount', 'currency', 'wave_launch_url', 'launch_url', 'instructions',
+            'status', 'created_at',
         ]
+
+    def get_instructions(self, obj):
+        return _instruction_text((obj.raw_response or {}).get('instructions'))
 
     def get_provider_label(self, obj):
         return wave_service.PROVIDER_LABELS.get(obj.provider, obj.provider)
@@ -32,14 +48,19 @@ class SubscriptionWaveCheckoutSerializer(serializers.ModelSerializer):
     launch_url = serializers.CharField(source='wave_launch_url', read_only=True)
     provider_label = serializers.SerializerMethodField()
     status_label = serializers.SerializerMethodField()
+    instructions = serializers.SerializerMethodField()
 
     class Meta:
         model = SubscriptionWaveCheckout
         fields = [
             'id', 'provider', 'provider_label', 'session_id', 'client_reference',
-            'amount', 'currency', 'wave_launch_url', 'launch_url', 'status', 'status_label',
+            'amount', 'currency', 'wave_launch_url', 'launch_url', 'instructions',
+            'status', 'status_label',
             'plan_code', 'plan_name', 'billing_cycle', 'months', 'created_at',
         ]
+
+    def get_instructions(self, obj):
+        return _instruction_text((obj.raw_response or {}).get('instructions'))
 
     def get_provider_label(self, obj):
         return wave_service.PROVIDER_LABELS.get(obj.provider, obj.provider)
@@ -104,8 +125,8 @@ class SubscriptionWaveCheckoutView(APIView):
             months_int = int(months) if months is not None else (12 if billing_cycle == 'annual' else 1)
         except (TypeError, ValueError):
             months_int = 1
-        if months_int not in (1, 3, 6, 12):
-            return Response({'detail': 'Durée invalide (1, 3, 6 ou 12 mois).'}, status=400)
+        if months_int not in (1, 12):
+            return Response({'detail': 'Durée invalide (1 mois ou 1 an).'}, status=400)
         if not provider:
             return Response({'detail': 'Fournisseur de paiement invalide.'}, status=400)
 
@@ -214,11 +235,34 @@ class WaveWebhookView(APIView):
         return Response({'received': True})
 
 
+def _webhook_secret_ok(secret, provided):
+    if settings.DEBUG and not secret:
+        return True
+    if not secret or not provided:
+        return False
+    try:
+        return hmac.compare_digest(str(secret), str(provided))
+    except Exception:
+        return False
+
+
+def _header(request, *names):
+    for name in names:
+        value = request.headers.get(name) or ''
+        if value:
+            return value
+    return ''
+
+
 class OrangeMoneyWebhookView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
     def post(self, request):
+        secret = getattr(settings, 'ORANGE_MONEY_WEBHOOK_SECRET', '') or ''
+        signature = _header(request, 'X-Orange-Signature', 'X-Webhook-Signature')
+        if not _webhook_secret_ok(secret, signature):
+            return Response({'detail': 'Signature invalide.'}, status=403)
         payload = request.data if isinstance(request.data, dict) else {}
         event_id = (
             payload.get('notif_token')
@@ -238,6 +282,10 @@ class MtnMoneyWebhookView(APIView):
     authentication_classes = []
 
     def post(self, request):
+        secret = getattr(settings, 'MTN_MOMO_WEBHOOK_SECRET', '') or ''
+        signature = _header(request, 'X-Callback-Signature', 'X-Webhook-Signature')
+        if not _webhook_secret_ok(secret, signature):
+            return Response({'detail': 'Signature invalide.'}, status=403)
         payload = request.data if isinstance(request.data, dict) else {}
         event_id = (
             payload.get('financialTransactionId')
@@ -306,6 +354,11 @@ class PayPalWebhookView(APIView):
     authentication_classes = []
 
     def post(self, request):
+        webhook_id = getattr(settings, 'PAYPAL_WEBHOOK_ID', '') or ''
+        signature = _header(request, 'PayPal-Transmission-Sig')
+        if not webhook_id or not signature:
+            if not (settings.DEBUG and not webhook_id):
+                return Response({'detail': 'Signature invalide.'}, status=403)
         payload = request.data if isinstance(request.data, dict) else {}
         event_id = payload.get('id') or str(hash(str(payload)))
         event_type = payload.get('event_type', '')
@@ -351,7 +404,10 @@ class SasPayMethodsView(APIView):
 
     def get(self, request):
         from . import saspay_service
-        return Response(saspay_service.list_payment_methods(request.user.company))
+        return Response(saspay_service.list_payment_methods(
+            request.user.company,
+            request.query_params.get('country', ''),
+        ))
 
 
 class SasPaySubscriptionCheckoutView(APIView):
@@ -362,13 +418,19 @@ class SasPaySubscriptionCheckoutView(APIView):
         from . import saspay_service
 
         sale_id = request.data.get('sale_id')
+        network = (request.data.get('network') or 'hosted').strip() or 'hosted'
+        phone = (request.data.get('phone') or '').strip()
+        otp = (request.data.get('otp') or '').strip()
+        country = (request.data.get('country') or '').strip()
         if sale_id:
             try:
                 sale = Sale.objects.get(id=sale_id, company=request.user.company)
             except Sale.DoesNotExist:
                 return Response({'detail': 'Vente introuvable.'}, status=404)
             try:
-                checkout = saspay_service.create_sale_session(sale=sale, user=request.user)
+                checkout = saspay_service.create_sale_session(
+                    sale=sale, user=request.user, network=network, phone=phone, otp=otp, country=country,
+                )
             except saspay_service.PaymentError as exc:
                 return Response({'detail': str(exc)}, status=400)
             return Response({
@@ -386,8 +448,8 @@ class SasPaySubscriptionCheckoutView(APIView):
             months_int = int(months) if months is not None else (12 if billing_cycle == 'annual' else 1)
         except (TypeError, ValueError):
             months_int = 1
-        if months_int not in (1, 3, 6, 12):
-            return Response({'detail': 'Durée invalide (1, 3, 6 ou 12 mois).'}, status=400)
+        if months_int not in (1, 12):
+            return Response({'detail': 'Durée invalide (1 mois ou 1 an).'}, status=400)
 
         try:
             plan = SubscriptionPlan.objects.get(code=plan_code, is_active=True, is_public=True)
@@ -401,6 +463,10 @@ class SasPaySubscriptionCheckoutView(APIView):
                 user=request.user,
                 billing_cycle=billing_cycle,
                 months=months_int,
+                network=network,
+                phone=phone,
+                otp=otp,
+                country=country,
             )
         except saspay_service.PaymentError as exc:
             return Response({'detail': str(exc)}, status=400)

@@ -9,7 +9,7 @@ export function getApiErrorMessage(
       if (err.code === 'ECONNABORTED') {
         return 'Délai dépassé. Vérifiez que le serveur est démarré.';
       }
-      return 'Impossible de joindre le serveur. Vérifiez votre connexion et que le backend tourne sur le port 8000.';
+      return 'Impossible de joindre le serveur. Vérifiez votre connexion internet.';
     }
 
     const data = err.response.data;

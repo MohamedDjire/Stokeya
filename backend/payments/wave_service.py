@@ -485,11 +485,9 @@ def create_subscription_checkout(
     company, plan, billing_cycle='monthly', provider=PaymentProvider.WAVE,
     phone=None, months=1,
 ):
-    from companies.subscription_service import price_for_months
+    from companies.subscription_service import normalize_months, price_for_months
 
-    months = int(months or 1)
-    if months not in (1, 3, 6, 12):
-        months = 12 if billing_cycle == 'annual' else 1
+    months = normalize_months(months, billing_cycle)
 
     amount = price_for_months(plan, months)
     if amount <= 0:

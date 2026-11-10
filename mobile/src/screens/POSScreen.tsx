@@ -28,6 +28,7 @@ import { buildOfflineSaleFromCart, isOnline } from '../offline/sync';
 import { API_BASE_URL } from '../config/api';
 import { webPaymentUrl } from '../config/web';
 import { colors, spacing } from '../theme/colors';
+import { assertWritable } from '../subscription/lock';
 import { unitPriceForQty } from '../utils/pricing';
 
 type CartLine = { product: Product; quantity: number };
@@ -135,6 +136,7 @@ export default function POSScreen() {
   const activeRegister = cashRegisters.find((r) => r.id === cashRegisterId);
 
   const addToCart = (product: Product) => {
+    if (!assertWritable()) return;
     setCart((prev) => {
       const existing = prev.find((l) => l.product.id === product.id);
       if (existing) {
@@ -220,6 +222,7 @@ export default function POSScreen() {
   };
 
   const processSale = async (paymentMethod: 'cash' | 'mobile_money') => {
+    if (!assertWritable()) return;
     if (!branchId || !cart.length) {
       Alert.alert('Panier vide', 'Ajoutez des produits avant de vendre.');
       return;
@@ -260,7 +263,7 @@ export default function POSScreen() {
         setCustomerId(null);
         Alert.alert(
           'Paiement Mobile Money',
-          `Vente ${sale.reference} créée. Payez sur la page sécurisée SasPay : mobile money, carte ou autre moyen.`,
+          `Vente ${sale.reference} créée. Choisissez le moyen de paiement sur Stokeya, puis validez.`,
           [
             { text: 'Plus tard', style: 'cancel' },
             { text: 'Ouvrir le paiement', onPress: () => Linking.openURL(url) },

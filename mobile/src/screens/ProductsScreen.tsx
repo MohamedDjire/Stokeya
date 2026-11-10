@@ -8,12 +8,13 @@ import { fetchProducts, type Product } from '../api/auth';
 import { cachePeek } from '../api/cache';
 import { colors, spacing } from '../theme/colors';
 import type { AppStackParamList } from '../navigation/types';
+import { assertWritable } from '../subscription/lock';
 
 export default function ProductsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
   const [products, setProducts] = useState<Product[]>(() => cachePeek<Product[]>('products:') ?? []);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(() => !(cachePeek('products:')?.length));
+  const [loading, setLoading] = useState(() => !(cachePeek<Product[]>('products:')?.length));
   const [refreshing, setRefreshing] = useState(false);
 
   const loadProducts = useCallback(async (query?: string, silent = false) => {
@@ -77,7 +78,7 @@ export default function ProductsScreen() {
             </View>
           }
           renderItem={({ item }) => (
-            <Card style={styles.card} mode="elevated" onPress={() => navigation.navigate('ProductEdit', { productId: item.id })}>
+            <Card style={styles.card} mode="elevated" onPress={() => { if (!assertWritable()) return; navigation.navigate('ProductEdit', { productId: item.id }); }}>
               <Card.Content style={styles.cardRow}>
                 {item.image ? (
                   <Image source={{ uri: item.image }} style={styles.thumb} />
@@ -111,7 +112,7 @@ export default function ProductsScreen() {
         label="Nouveau"
         style={styles.fab}
         color="#FFF"
-        onPress={() => navigation.navigate('ProductCreate')}
+        onPress={() => { if (!assertWritable()) return; navigation.navigate('ProductCreate'); }}
       />
     </View>
   );

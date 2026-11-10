@@ -215,6 +215,29 @@ export function formatDate(value: string | null | undefined): string {
   return language === 'ar' ? toLocalizedDigits(formatted, 'ar') : formatted;
 }
 
+/** Date + heure d’arrivée (ex. 08/11/2026 20:42). */
+export function formatDateTime(value: string | null | undefined): string {
+  const date = formatDate(value);
+  if (!value || date === '—') return date;
+  const { locale, language } = runtime;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return date;
+  const arabOpts = language === 'ar' ? { numberingSystem: 'arab' as const } : {};
+  let time: string;
+  try {
+    time = d.toLocaleTimeString(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      ...arabOpts,
+    });
+  } catch {
+    time = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+  const formatted = `${date} ${time}`;
+  return language === 'ar' ? toLocalizedDigits(formatted, 'ar') : formatted;
+}
+
 /** Convertit les chiffres d’une chaîne selon la langue active. */
 export function localizeDigits(text: string): string {
   if (runtime.language !== 'ar') return text;

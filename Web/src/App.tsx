@@ -2,11 +2,13 @@ import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { Box, CircularProgress } from '@mui/material';
 import { useAppDispatch, useAppSelector } from './store/hooks';
+import { startSessionKeepAlive } from './api/client';
 import { bootstrapAuth } from './store/authSlice';
 import { loadPreferences, syncRuntimeFromPayload } from './store/prefsSlice';
 import { getLocaleVersion } from './locale/runtime';
 import Layout from './components/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
+import AnalyticsBeacon from './components/AnalyticsBeacon';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
@@ -39,6 +41,8 @@ const StockTransfersPage = lazy(() => import('./pages/StockTransfersPage'));
 const PosOutletPage = lazy(() => import('./pages/PosOutletPage'));
 const ShopPage = lazy(() => import('./pages/ShopPage'));
 const ShopOrdersPage = lazy(() => import('./pages/ShopOrdersPage'));
+const OpsLoginPage = lazy(() => import('./pages/ops/OpsLoginPage'));
+const OpsConsolePage = lazy(() => import('./pages/ops/OpsConsolePage'));
 
 function Loader() {
   return (
@@ -54,6 +58,7 @@ export default function App() {
 
   useEffect(() => {
     dispatch(bootstrapAuth());
+    startSessionKeepAlive();
   }, [dispatch]);
 
   useEffect(() => {
@@ -81,12 +86,20 @@ export default function App() {
 
   return (
     <Suspense fallback={<Loader />}>
+      <AnalyticsBeacon />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/shop/:slug" element={<ShopPage />} />
+        <Route path="/shop/:slug/p/:productId" element={<ShopPage />} />
         <Route path="/s/:code" element={<ShopPage />} />
+        <Route path="/s/:code/p/:productId" element={<ShopPage />} />
+
+        {/* Console ops privée — hors app commerçant */}
+        <Route path="/ops/login" element={<OpsLoginPage />} />
+        <Route path="/ops" element={<OpsConsolePage />} />
+        <Route path="/platform" element={<Navigate to="/ops/login" replace />} />
 
         <Route
           element={
@@ -111,6 +124,7 @@ export default function App() {
           <Route path="/requests" element={<StockRequestsPage />} />
           <Route path="/transfers" element={<StockTransfersPage />} />
           <Route path="/orders" element={<ShopOrdersPage />} />
+          <Route path="/orders/:id" element={<ShopOrdersPage />} />
           <Route path="/customers" element={<CustomersPage />} />
           <Route path="/suppliers" element={<SuppliersPage />} />
           <Route path="/purchases" element={<PurchasesPage />} />

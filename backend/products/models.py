@@ -52,6 +52,15 @@ class Product(CompanyScopedModel):
         max_length=50, blank=True, default='unité',
         help_text='Conditionnement : unité, carton, sac, caisse…',
     )
+    attributes = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            'Options boutique flexibles, ex. '
+            '[{"name":"Couleurs","values":["Rouge","Noir"]},'
+            '{"name":"Tailles","values":["S","M","L"]}]'
+        ),
+    )
     tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     min_stock = models.DecimalField(max_digits=10, decimal_places=3, default=0)
     max_stock = models.DecimalField(max_digits=10, decimal_places=3, null=True, blank=True)
@@ -92,6 +101,23 @@ class Product(CompanyScopedModel):
 
     def __str__(self):
         return self.name
+
+
+MAX_PRODUCT_IMAGES = 5
+
+
+class ProductImage(models.Model):
+    """Photos boutique : position 0 = image principale, jusqu'à 5 au total."""
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='gallery')
+    image = models.ImageField(upload_to='products/gallery/')
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ['position', 'id']
+
+    def __str__(self):
+        return f'{self.product_id} #{self.position}'
 
 
 class Barcode(models.Model):

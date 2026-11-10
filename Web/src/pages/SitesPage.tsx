@@ -25,6 +25,7 @@ import {
 import { DataGrid, type GridColDef } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';
 import ContentCopyIcon from '@mui/icons-material/ContentCopyOutlined';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import WhatsAppIcon from '@mui/icons-material/WhatsApp';
 import PageHeader from '../components/PageHeader';
 import ImportFromMainDialog from '../components/ImportFromMainDialog';
@@ -99,6 +100,7 @@ export default function SitesPage() {
   const navigate = useNavigate();
   const [tabKey, setTabKey] = useState<SiteTabKey>('main');
   const [planFeatures, setPlanFeatures] = useState<string[]>([]);
+  const [subscriptionValid, setSubscriptionValid] = useState(false);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
@@ -127,8 +129,7 @@ export default function SitesPage() {
 
   const canMultiBranch = hasPlanFeature(planFeatures, FEATURE_MULTI_BRANCH);
   const canMultiWarehouse = hasPlanFeature(planFeatures, FEATURE_MULTI_WAREHOUSE);
-  const canOnlineShop = hasPlanFeature(planFeatures, FEATURE_ONLINE_SHOP)
-    || onlineShop?.feature_available === true;
+  const canOnlineShop = subscriptionValid && hasPlanFeature(planFeatures, FEATURE_ONLINE_SHOP);
 
   const siteTabs = useMemo(() => {
     const tabs: { key: SiteTabKey; label: string }[] = [
@@ -140,13 +141,15 @@ export default function SitesPage() {
     if (canMultiWarehouse) {
       tabs.push({ key: 'warehouses', label: `${tr('Entrepôts')} (${storageWarehouses.length})` });
     }
-    tabs.push({ key: 'online', label: tr('Boutique en ligne') });
+    if (canOnlineShop) {
+      tabs.push({ key: 'online', label: tr('Boutique en ligne') });
+    }
     if (canMultiBranch || canMultiWarehouse) {
       tabs.push({ key: 'locations', label: `${tr('Emplacements')} (${locations.length})` });
     }
     return tabs;
   }, [
-    canMultiBranch, canMultiWarehouse, posBranches.length,
+    canMultiBranch, canMultiWarehouse, canOnlineShop, posBranches.length,
     storageWarehouses.length, locations.length, tr, version,
   ]);
 
@@ -169,7 +172,15 @@ export default function SitesPage() {
       loadWarehouses(),
       loadLocations(),
       loadShop(),
-      fetchSubscription().then((s) => setPlanFeatures(s.features || [])).catch(() => setPlanFeatures([])),
+      fetchSubscription()
+        .then((s) => {
+          setPlanFeatures(s.features || []);
+          setSubscriptionValid(Boolean(s.is_valid));
+        })
+        .catch(() => {
+          setPlanFeatures([]);
+          setSubscriptionValid(false);
+        }),
     ]).finally(() => setLoading(false));
   }, [loadBranches, loadWarehouses, loadLocations, loadShop]);
 
@@ -353,6 +364,12 @@ export default function SitesPage() {
     setTimeout(() => setCopied(false), 1500);
   };
 
+  const openShop = (path?: string) => {
+    const link = absoluteShopLink(path);
+    if (!link) return;
+    window.open(link, '_blank', 'noopener,noreferrer');
+  };
+
   const whatsappShare = () => {
     const link = absoluteShopLink(onlineShop?.shop_url);
     const phone = (onlineShop?.whatsapp || '').replace(/\D/g, '');
@@ -515,20 +532,6 @@ export default function SitesPage() {
         </Box>
       )}
 
-      {tabKey === 'online' && !canOnlineShop && (
-        <Card sx={{ p: 3 }}>
-          <Alert severity="warning" sx={{ mb: 2 }}>
-            {tr('La boutique en ligne est disponible à partir du pack Business (5 000 F / mois).')}
-          </Alert>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            {tr('Avec le Pack Starter, vous gérez vos ventes en caisse sur votre boutique principale. Passez au Business pour publier un catalogue en ligne et recevoir des commandes.')}
-          </Typography>
-          <Button variant="contained" onClick={() => navigate('/subscription')}>
-            {tr('Passer au pack Business')}
-          </Button>
-        </Card>
-      )}
-
       {tabKey === 'online' && canOnlineShop && onlineShop && (
         <Card sx={{ p: 3 }}>
           <Stack spacing={2}>
@@ -542,6 +545,11 @@ export default function SitesPage() {
                     readOnly: true,
                     endAdornment: (
                       <InputAdornment position="end">
+                        <Tooltip title={tr('Ouvrir la boutique')}>
+                          <IconButton onClick={() => openShop(onlineShop.shop_url)} aria-label={tr('Ouvrir la boutique')}>
+                            <OpenInNewIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
                         <Tooltip title={copied ? tr('Copié !') : tr('Copier')}>
                           <IconButton onClick={() => copyLink(onlineShop.shop_url)}><ContentCopyIcon fontSize="small" /></IconButton>
                         </Tooltip>
@@ -553,7 +561,14 @@ export default function SitesPage() {
                   {tr('Court :')} {absoluteShopLink(onlineShop.short_url)}
                 </Typography>
               </Box>
-              <Stack direction="row" spacing={1}>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                <Button
+                  variant="contained"
+                  startIcon={<OpenInNewIcon />}
+                  onClick={() => openShop(onlineShop.shop_url)}
+                >
+                  {tr('Ouvrir la boutique')}
+                </Button>
                 <Button variant="outlined" startIcon={<ContentCopyIcon />} onClick={() => copyLink(onlineShop.shop_url)}>{tr('Copier')}</Button>
                 <Button variant="contained" color="success" startIcon={<WhatsAppIcon />} onClick={whatsappShare}>WhatsApp</Button>
               </Stack>

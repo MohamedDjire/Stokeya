@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+
+Disallow: /ops
+Disallow: /ops/
+Disallow: /payment
+Disallow: /payment/
+
+Sitemap: https://stokeya.com/sitemap.xml

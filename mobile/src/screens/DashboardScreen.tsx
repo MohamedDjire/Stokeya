@@ -9,6 +9,7 @@ import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { CompositeNavigationProp } from '@react-navigation/native';
 import { useAppSelector } from '../store/hooks';
 import { fetchDashboard, type DashboardData } from '../api/auth';
+import { fetchSubscription, hasPlanFeature, type Subscription } from '../api/subscription';
 import { cachePeek } from '../api/cache';
 import { hasModuleAccess } from '../utils/permissions';
 import { StokeyaGlyph } from '../components/StokeyaLogo';
@@ -31,10 +32,17 @@ export default function DashboardScreen() {
   const [loading, setLoading] = useState(() => !cachePeek('dashboard'));
   const [refreshing, setRefreshing] = useState(false);
   const [chartTab, setChartTab] = useState<ChartTab>('stock');
+  const [subscription, setSubscription] = useState<Subscription | null>(null);
+  const canSeeShopOrders = hasPlanFeature(subscription, 'online_shop');
 
   const load = async () => {
     try {
-      setData(await fetchDashboard());
+      const [dash, sub] = await Promise.all([
+        fetchDashboard(),
+        fetchSubscription().catch(() => null),
+      ]);
+      setData(dash);
+      setSubscription(sub);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -73,6 +81,7 @@ export default function DashboardScreen() {
           titleStyle={styles.headerTitle}
           subtitle={user?.full_name || user?.email}
         />
+        <IconButton icon="robot-happy-outline" size={26} iconColor={colors.primary} onPress={() => navigation.navigate('Assistant')} accessibilityLabel="Assistant" />
         <IconButton icon="account-circle-outline" size={28} iconColor={colors.secondary} onPress={() => navigation.navigate('Profile')} />
       </AppHeader>
 
@@ -265,7 +274,7 @@ export default function DashboardScreen() {
               <ModuleCard title="Requêtes stock" subtitle="Demandes inter-entrepôts" icon="swap-horizontal" color="#0D9488" onPress={() => navigation.navigate('StockRequests')} />
             </>
           )}
-          {hasModuleAccess(user?.permissions, 'sales') && (
+          {hasModuleAccess(user?.permissions, 'sales') && canSeeShopOrders && (
             <ModuleCard title="Commandes" subtitle="Commandes reçues de vos boutiques en ligne" icon="cart-check" color="#00838F" onPress={() => navigation.navigate('ShopOrders')} />
           )}
           <ModuleCard title="CRM Clients" subtitle="Fiche 360°, fidélité et segments" icon="account-group" color="#5E35B1" onPress={() => navigation.navigate('Customers')} />

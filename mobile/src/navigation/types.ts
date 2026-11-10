@@ -32,4 +32,5 @@ export type AppStackParamList = {
   Traceability: undefined;
   StockRequests: undefined;
   ShopOrders: undefined;
+  Assistant: undefined;
 };

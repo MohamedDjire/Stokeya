@@ -46,7 +46,7 @@ export default function PageHeader({
         )}
       </Box>
       {action && (
-        <Box sx={fadeUpSx(80)}>
+        <Box sx={{ ...fadeUpSx(80), width: { xs: '100%', sm: 'auto' } }}>
           {action}
         </Box>
       )}

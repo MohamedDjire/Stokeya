@@ -1,4 +1,4 @@
-import { api } from './client';
+import { api, fetchAllPages } from './client';
 
 export interface Category {
   id: number;
@@ -20,8 +20,7 @@ export interface Tag {
 }
 
 export async function fetchCategoriesList(): Promise<Category[]> {
-  const { data } = await api.get('/categories/');
-  return data.results;
+  return fetchAllPages<Category>('/categories/');
 }
 
 export async function createCategory(payload: Partial<Category>): Promise<Category> {
@@ -39,8 +38,7 @@ export async function deleteCategory(id: number): Promise<void> {
 }
 
 export async function fetchTags(): Promise<Tag[]> {
-  const { data } = await api.get('/tags/');
-  return data.results;
+  return fetchAllPages<Tag>('/tags/');
 }
 
 export async function createTag(payload: Partial<Tag>): Promise<Tag> {

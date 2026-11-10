@@ -1,16 +1,29 @@
-import Grid from '@mui/material/Grid2';
+import { memo, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, IconButton, Stack, Typography, alpha,
+  Box, ButtonBase, IconButton, MenuItem, Select, Skeleton, Stack, Typography, alpha, keyframes,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
-import RemoveIcon from '@mui/icons-material/Remove';
-import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
-import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
+import CheckIcon from '@mui/icons-material/Check';
+import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
+import SearchOffIcon from '@mui/icons-material/SearchOff';
 import type { ShopInfo, ShopProduct } from '../../api/shop';
-import { formatCurrency, formatNumber } from '../../utils/format';
+import { formatCurrency } from '../../utils/format';
 import { shopImageUrl, unitPrice } from './utils';
-import { SHOP, shopPlaceholderBg, shopPrimary, shopSecondary } from './shopTheme';
+import { SHOP, SHOP_EASE, safeAlpha, shopPlaceholderBg, shopPrimary } from './shopTheme';
 import { useLocale } from '../../locale/useLocale';
+
+const cardIn = keyframes`
+  from { opacity: 0; transform: translateY(14px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+`;
+
+const pop = keyframes`
+  0% { transform: scale(.6); opacity: 0; }
+  60% { transform: scale(1.15); opacity: 1; }
+  100% { transform: scale(1); }
+`;
+
+type SortKey = 'relevance' | 'price_asc' | 'price_desc' | 'name';
 
 interface Props {
   shop: ShopInfo;
@@ -18,294 +31,373 @@ interface Props {
   categories: Array<{ id: number; name: string }>;
   categoryId: number | '';
   onCategoryChange: (id: number | '') => void;
-  qtys: Record<number, number>;
-  onQtyChange: (productId: number, qty: number) => void;
+  qtys?: Record<number, number>;
+  onQtyChange?: (productId: number, qty: number) => void;
   onAddToCart: (product: ShopProduct, qty?: number) => void;
+  onOpenProduct?: (product: ShopProduct) => void;
+  loading?: boolean;
+  search?: string;
+}
+
+export function productStatus(p: ShopProduct): 'out' | 'low' | 'ok' {
+  if (p.in_stock === false || p.stock_status === 'out_of_stock') return 'out';
+  if (p.stock_available != null && p.stock_available <= 0 && !p.stock_status) return 'out';
+  if (p.stock_status === 'low') return 'low';
+  if (
+    !p.stock_status
+    && p.stock_available != null
+    && p.min_stock != null
+    && p.min_stock > 0
+    && p.stock_available <= p.min_stock
+  ) return 'low';
+  return 'ok';
+}
+
+const GRID_SX = {
+  display: 'grid',
+  gridTemplateColumns: {
+    xs: 'repeat(2, minmax(0, 1fr))',
+    sm: 'repeat(3, minmax(0, 1fr))',
+    md: 'repeat(5, minmax(0, 1fr))',
+    lg: 'repeat(6, minmax(0, 1fr))',
+  },
+  gap: { xs: 1.25, sm: 1.75, md: 2 },
+} as const;
+
+const ProductCard = memo(function ProductCard({
+  product, index, showPrices, primary, onAdd, onOpen,
+}: {
+  product: ShopProduct;
+  index: number;
+  showPrices: boolean;
+  primary: string;
+  onAdd: (p: ShopProduct) => void;
+  onOpen?: (p: ShopProduct) => void;
+}) {
+  const { tr } = useLocale();
+  const [added, setAdded] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const status = productStatus(product);
+  const out = status === 'out';
+  const price = unitPrice(product, 1);
+  const wholesale = Number(product.wholesale_price || 0);
+  const img = failed ? undefined : shopImageUrl(product.image);
+  const hasVariants = (product.attributes || []).some((a) => a.values.length > 1);
+
+  const handleAdd = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (out) return;
+    // Un produit avec variantes demande un choix (taille, couleur…) : on ouvre la fiche.
+    if (hasVariants && onOpen) {
+      onOpen(product);
+      return;
+    }
+    onAdd(product);
+    setAdded(true);
+    window.setTimeout(() => setAdded(false), 1200);
+  };
+
+  return (
+    <Box
+      sx={{
+        opacity: 0,
+        animation: `${cardIn} .5s ${SHOP_EASE} forwards`,
+        animationDelay: `${Math.min(index, 14) * 35}ms`,
+      }}
+    >
+      <ButtonBase
+        component="div"
+        onClick={() => onOpen?.(product)}
+        sx={{
+          width: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'stretch',
+          textAlign: 'left',
+          borderRadius: '14px',
+          bgcolor: '#fff',
+          overflow: 'hidden',
+          border: '1px solid',
+          borderColor: SHOP.line,
+          transition: `transform .3s ${SHOP_EASE}, box-shadow .3s ${SHOP_EASE}, border-color .3s`,
+          '@media (hover: hover)': {
+            '&:hover': {
+              transform: 'translateY(-3px)',
+              borderColor: safeAlpha(primary, 0.3),
+              boxShadow: `0 14px 30px ${alpha(SHOP.ink, 0.09)}`,
+            },
+            '&:hover .shop-card-img': { transform: 'scale(1.045)' },
+          },
+        }}
+      >
+        <Box
+          sx={{
+            position: 'relative',
+            aspectRatio: '1 / 1',
+            overflow: 'hidden',
+            background: img ? '#F1F4F6' : shopPlaceholderBg(primary),
+          }}
+        >
+          {img ? (
+            <>
+              {!loaded && (
+                <Skeleton variant="rectangular" animation="wave" sx={{ position: 'absolute', inset: 0, height: '100%', transform: 'none' }} />
+              )}
+              <Box
+                component="img"
+                className="shop-card-img"
+                src={img}
+                alt={product.name}
+                loading="lazy"
+                decoding="async"
+                onLoad={() => setLoaded(true)}
+                onError={() => setFailed(true)}
+                sx={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  display: 'block',
+                  opacity: loaded ? 1 : 0,
+                  transition: `opacity .4s, transform .6s ${SHOP_EASE}`,
+                  filter: out ? 'grayscale(.7)' : 'none',
+                }}
+              />
+            </>
+          ) : (
+            <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: safeAlpha(primary, 0.45) }}>
+              <ImageOutlinedIcon sx={{ fontSize: 34 }} />
+            </Box>
+          )}
+
+          {(out || status === 'low' || wholesale > 0) && (
+            <Box
+              sx={{
+                position: 'absolute',
+                top: 8,
+                left: 8,
+                px: 0.9,
+                py: 0.3,
+                borderRadius: '6px',
+                fontSize: '0.66rem',
+                fontWeight: 800,
+                letterSpacing: '0.02em',
+                lineHeight: 1.4,
+                ...(out
+                  ? { bgcolor: alpha(SHOP.ink, 0.82), color: '#fff' }
+                  : status === 'low'
+                    ? { bgcolor: '#FFF4E5', color: '#B45309' }
+                    : { bgcolor: '#FFF7CC', color: '#6B5900' }),
+              }}
+            >
+              {out ? tr('Épuisé') : status === 'low' ? tr('Derniers articles') : tr('Prix de gros')}
+            </Box>
+          )}
+
+          {!out && (
+            <IconButton
+              onClick={handleAdd}
+              aria-label={tr('Ajouter au panier')}
+              sx={{
+                position: 'absolute',
+                right: 8,
+                bottom: 8,
+                width: 36,
+                height: 36,
+                bgcolor: added ? '#16A34A' : '#fff',
+                color: added ? '#fff' : SHOP.ink,
+                boxShadow: `0 4px 14px ${alpha(SHOP.ink, 0.18)}`,
+                transition: `background-color .25s, color .25s, transform .2s ${SHOP_EASE}`,
+                '&:hover': { bgcolor: added ? '#16A34A' : primary, color: '#fff', transform: 'scale(1.08)' },
+                '&:active': { transform: 'scale(.92)' },
+              }}
+            >
+              {added
+                ? <CheckIcon sx={{ fontSize: 19, animation: `${pop} .35s ${SHOP_EASE}` }} />
+                : <AddIcon sx={{ fontSize: 21 }} />}
+            </IconButton>
+          )}
+        </Box>
+
+        <Box sx={{ px: { xs: 1.25, sm: 1.5 }, pt: 1.1, pb: 1.4 }}>
+          <Typography
+            title={product.name}
+            sx={{
+              fontSize: { xs: '0.8rem', sm: '0.85rem' },
+              fontWeight: 600,
+              lineHeight: 1.35,
+              color: SHOP.ink,
+              display: '-webkit-box',
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: 'vertical',
+              overflow: 'hidden',
+              minHeight: '2.7em',
+            }}
+          >
+            {product.name}
+          </Typography>
+          {showPrices && (
+            <Stack direction="row" alignItems="baseline" spacing={0.75} sx={{ mt: 0.5, minWidth: 0 }}>
+              <Typography sx={{ fontSize: { xs: '0.92rem', sm: '1rem' }, fontWeight: 800, color: SHOP.ink, letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>
+                {formatCurrency(price)}
+              </Typography>
+              {wholesale > 0 && (
+                <Typography noWrap sx={{ fontSize: '0.7rem', color: SHOP.muted, fontWeight: 600 }}>
+                  {formatCurrency(wholesale)} {tr('dès')} {Number(product.wholesale_min_qty || 10)}
+                </Typography>
+              )}
+            </Stack>
+          )}
+        </Box>
+      </ButtonBase>
+    </Box>
+  );
+});
+
+export function ShopCatalogSkeleton() {
+  return (
+    <Box sx={GRID_SX}>
+      {Array.from({ length: 12 }).map((_, i) => (
+        <Box key={i} sx={{ borderRadius: '14px', overflow: 'hidden', bgcolor: '#fff', border: '1px solid', borderColor: SHOP.line }}>
+          <Skeleton variant="rectangular" animation="wave" sx={{ aspectRatio: '1 / 1', height: 'auto' }} />
+          <Box sx={{ p: 1.5 }}>
+            <Skeleton width="90%" />
+            <Skeleton width="55%" />
+            <Skeleton width="40%" height={26} />
+          </Box>
+        </Box>
+      ))}
+    </Box>
+  );
 }
 
 export default function ShopCatalog({
-  shop, products, categories, categoryId, onCategoryChange, qtys, onQtyChange, onAddToCart,
+  shop, products, categories, categoryId, onCategoryChange, onAddToCart, onOpenProduct, loading, search,
 }: Props) {
   const { tr, version } = useLocale();
   void version;
   const primary = shopPrimary(shop.primary_color);
-  const accent = shopSecondary(shop.secondary_color);
+  const [sort, setSort] = useState<SortKey>('relevance');
+
+  const sorted = useMemo(() => {
+    const list = [...products];
+    const p = (x: ShopProduct) => Number(x.price || 0);
+    if (sort === 'price_asc') list.sort((a, b) => p(a) - p(b));
+    else if (sort === 'price_desc') list.sort((a, b) => p(b) - p(a));
+    else if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+    // Les produits épuisés passent en fin de liste.
+    return list.sort((a, b) => Number(productStatus(a) === 'out') - Number(productStatus(b) === 'out'));
+  }, [products, sort]);
+
+  const pill = (active: boolean) => ({
+    flexShrink: 0,
+    height: 34,
+    px: 1.75,
+    borderRadius: 999,
+    fontSize: '0.8rem',
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
+    border: '1px solid',
+    transition: 'background-color .2s, color .2s, border-color .2s',
+    ...(active
+      ? { bgcolor: SHOP.ink, color: '#fff', borderColor: SHOP.ink }
+      : { bgcolor: '#fff', color: SHOP.ink, borderColor: SHOP.line, '&:hover': { borderColor: alpha(SHOP.ink, 0.35) } }),
+  });
 
   return (
     <>
-      <Stack direction="row" spacing={0.75} sx={{ mb: 2.5, flexWrap: 'wrap' }} useFlexGap>
-        <Chip
-          size="small"
-          label={tr('Toutes')}
-          onClick={() => onCategoryChange('')}
-          sx={{
-            fontWeight: 600, height: 28, borderRadius: 1.5,
-            ...(categoryId === '' ? { bgcolor: primary, color: '#fff', '&:hover': { bgcolor: primary } } : {}),
-          }}
-        />
-        {categories.map((c) => (
-          <Chip
-            key={c.id}
-            size="small"
-            label={tr(c.name)}
-            onClick={() => onCategoryChange(c.id)}
+      <Stack
+        direction={{ xs: 'column', sm: 'row' }}
+        spacing={1.25}
+        alignItems={{ sm: 'center' }}
+        justifyContent="space-between"
+        sx={{ mb: 2 }}
+      >
+        {categories.length > 0 ? (
+          <Box
             sx={{
-              fontWeight: 600, height: 28, borderRadius: 1.5,
-              ...(categoryId === c.id ? { bgcolor: primary, color: '#fff', '&:hover': { bgcolor: primary } } : {}),
+              display: 'flex',
+              gap: 0.75,
+              overflowX: 'auto',
+              pb: 0.25,
+              scrollbarWidth: 'none',
+              '&::-webkit-scrollbar': { display: 'none' },
+              maskImage: { sm: 'linear-gradient(90deg, #000 92%, transparent)' },
+              minWidth: 0,
             }}
-          />
-        ))}
+          >
+            <ButtonBase onClick={() => onCategoryChange('')} sx={pill(categoryId === '')}>
+              {tr('Tout')}
+            </ButtonBase>
+            {categories.map((c) => (
+              <ButtonBase key={c.id} onClick={() => onCategoryChange(c.id)} sx={pill(categoryId === c.id)}>
+                {tr(c.name)}
+              </ButtonBase>
+            ))}
+          </Box>
+        ) : <Box />}
+
+        <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" sx={{ flexShrink: 0 }}>
+          <Typography sx={{ fontSize: '0.78rem', color: SHOP.muted, fontWeight: 600 }}>
+            {loading ? '…' : `${products.length} ${products.length > 1 ? tr('produits') : tr('produit')}`}
+          </Typography>
+          <Select
+            size="small"
+            value={sort}
+            onChange={(e) => setSort(e.target.value as SortKey)}
+            variant="outlined"
+            sx={{
+              height: 34,
+              borderRadius: 999,
+              bgcolor: '#fff',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              '& fieldset': { borderColor: SHOP.line },
+              '& .MuiSelect-select': { py: 0.5, pl: 1.5 },
+            }}
+          >
+            <MenuItem value="relevance">{tr('Pertinence')}</MenuItem>
+            <MenuItem value="price_asc">{tr('Prix croissant')}</MenuItem>
+            <MenuItem value="price_desc">{tr('Prix décroissant')}</MenuItem>
+            <MenuItem value="name">{tr('Nom A → Z')}</MenuItem>
+          </Select>
+        </Stack>
       </Stack>
 
-      <Grid container spacing={{ xs: 1.25, md: 1.75 }}>
-        {products.map((p) => {
-          const status = p.stock_status
-            || (p.stock_available != null && p.stock_available <= 0
-              ? 'out_of_stock'
-              : p.stock_available != null
-                && p.min_stock != null
-                && p.min_stock > 0
-                && p.stock_available <= p.min_stock
-                ? 'low'
-                : 'ok');
-          const out = status === 'out_of_stock' || p.in_stock === false;
-          const low = !out && status === 'low';
-          const qty = qtys[p.id] ?? 1;
-          const price = unitPrice(p, qty);
-          const retail = Number(p.price || 0);
-          const wholesale = Number(p.wholesale_price || 0);
-          const hasWholesale = wholesale > 0;
-          const img = shopImageUrl(p.image);
-          const saveAmount = hasWholesale && retail > wholesale ? retail - wholesale : 0;
-
-          return (
-            <Grid key={p.id} size={{ xs: 6, sm: 4, md: 3, lg: 2.4 }}>
-              <Box
-                sx={{
-                  height: '100%',
-                  bgcolor: '#fff',
-                  borderRadius: 2,
-                  overflow: 'hidden',
-                  border: '1px solid',
-                  borderColor: alpha(SHOP.cyan, 0.18),
-                  boxShadow: `0 2px 10px ${alpha(SHOP.ink, 0.06)}`,
-                  transition: 'box-shadow 0.2s, transform 0.2s',
-                  opacity: out ? 0.72 : 1,
-                  '&:hover': {
-                    boxShadow: `0 10px 28px ${alpha(SHOP.ink, 0.14)}`,
-                    transform: 'translateY(-2px)',
-                  },
-                }}
-              >
-                {/* Image carrée + bouton Acheter */}
-                <Box
-                  sx={{
-                    position: 'relative',
-                    aspectRatio: '1 / 1',
-                    bgcolor: img ? '#EEF6F8' : undefined,
-                    background: img ? undefined : shopPlaceholderBg(primary),
-                  }}
-                >
-                  {img ? (
-                    <Box
-                      component="img"
-                      src={img}
-                      alt={p.name}
-                      sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                    />
-                  ) : (
-                    <Box
-                      sx={{
-                        width: '100%',
-                        height: '100%',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 0.75,
-                        px: 1,
-                      }}
-                    >
-                      <Box
-                        sx={{
-                          width: 52,
-                          height: 52,
-                          borderRadius: 2,
-                          bgcolor: alpha('#fff', 0.2),
-                          border: `1px solid ${alpha('#fff', 0.35)}`,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <Inventory2OutlinedIcon sx={{ fontSize: 28, color: alpha('#fff', 0.95) }} />
-                      </Box>
-                      <Typography
-                        variant="caption"
-                        sx={{ color: alpha('#fff', 0.9), fontWeight: 700, textAlign: 'center', lineHeight: 1.2 }}
-                      >
-                        {tr('Sans image')}
-                      </Typography>
-                    </Box>
-                  )}
-
-                  {out && (
-                    <Chip
-                      label={tr('Rupture')}
-                      size="small"
-                      sx={{
-                        position: 'absolute', top: 8, left: 8, height: 22, fontSize: '0.7rem', fontWeight: 700,
-                        bgcolor: '#C62828', color: '#fff',
-                      }}
-                    />
-                  )}
-                  {low && !out && (
-                    <Chip
-                      label={tr('Stock faible')}
-                      size="small"
-                      sx={{
-                        position: 'absolute', top: 8, left: 8, height: 22, fontSize: '0.7rem', fontWeight: 700,
-                        bgcolor: '#E65100', color: '#fff',
-                      }}
-                    />
-                  )}
-                </Box>
-
-                <Box sx={{ px: 1.25, pt: 1, pb: 1.25 }}>
-                  {/* Badges type AliExpress */}
-                  <Stack direction="row" spacing={0.5} sx={{ mb: 0.75, minHeight: 22, flexWrap: 'wrap' }} useFlexGap>
-                    {hasWholesale && (
-                      <Chip
-                        label={tr('Gros')}
-                        size="small"
-                        sx={{
-                          height: 20, fontSize: '0.65rem', fontWeight: 800, borderRadius: 0.75,
-                          bgcolor: '#FFE566', color: '#111',
-                        }}
-                      />
-                    )}
-                    {p.category_name && (
-                      <Chip
-                        label={tr(p.category_name)}
-                        size="small"
-                        variant="outlined"
-                        sx={{ height: 20, fontSize: '0.65rem', borderRadius: 0.75, maxWidth: 90 }}
-                      />
-                    )}
-                  </Stack>
-
-                  <Typography
-                    title={p.name}
-                    sx={{
-                      fontSize: '0.82rem',
-                      fontWeight: 500,
-                      lineHeight: 1.3,
-                      color: '#191919',
-                      display: '-webkit-box',
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: 'vertical',
-                      overflow: 'hidden',
-                      minHeight: '2.2em',
-                      mb: 0.5,
-                    }}
-                  >
-                    {p.name}
-                  </Typography>
-
-                  {shop.show_prices && (
-                    <Typography
-                      sx={{
-                        fontSize: { xs: '1rem', sm: '1.1rem' },
-                        fontWeight: 800,
-                        color: '#191919',
-                        lineHeight: 1.2,
-                        letterSpacing: '-0.02em',
-                      }}
-                    >
-                      {formatCurrency(price)}
-                    </Typography>
-                  )}
-
-                  {shop.show_prices && saveAmount > 0 && qty < Number(p.wholesale_min_qty || 10) && (
-                    <Typography sx={{ fontSize: '0.72rem', color: accent, fontWeight: 600, mt: 0.25 }}>
-                      {formatCurrency(wholesale)} {tr('dès')} {Number(p.wholesale_min_qty || 10)} {tr(p.packaging || 'unités')}
-                    </Typography>
-                  )}
-
-                  <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.5, color: 'text.secondary' }}>
-                    {shop.show_stock ? (
-                      <Typography sx={{ fontSize: '0.7rem' }}>
-                        {out ? tr('Indisponible') : tr(`${p.stock_available ?? 0} vendus dispo.`)}
-                      </Typography>
-                    ) : (
-                      <Typography sx={{ fontSize: '0.7rem' }}>{p.sku || (p.packaging ? tr(p.packaging) : '—')}</Typography>
-                    )}
-                  </Stack>
-
-                  <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.35, color: 'text.secondary' }}>
-                    <LocalShippingOutlinedIcon sx={{ fontSize: 14 }} />
-                    <Typography sx={{ fontSize: '0.68rem' }}>{tr('Livraison ou retrait')}</Typography>
-                  </Stack>
-
-                  {/* Quantité + Acheter */}
-                  <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 1 }}>
-                    <IconButton
-                      size="small"
-                      disabled={out}
-                      onClick={() => onQtyChange(p.id, Math.max(1, qty - 1))}
-                      sx={{ p: 0.3, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}
-                    >
-                      <RemoveIcon sx={{ fontSize: 14 }} />
-                    </IconButton>
-                    <Box
-                      sx={{
-                        minWidth: 28, textAlign: 'center', fontWeight: 700, fontSize: '0.8rem',
-                      }}
-                    >
-                      {formatNumber(qty)}
-                    </Box>
-                    <IconButton
-                      size="small"
-                      disabled={out}
-                      onClick={() => onQtyChange(p.id, qty + 1)}
-                      sx={{ p: 0.3, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}
-                    >
-                      <AddIcon sx={{ fontSize: 14 }} />
-                    </IconButton>
-                    <Button
-                      size="small"
-                      disabled={out}
-                      onClick={() => onAddToCart(p)}
-                      sx={{
-                        ml: 'auto',
-                        textTransform: 'none',
-                        fontWeight: 800,
-                        fontSize: '0.75rem',
-                        px: 1.25,
-                        minWidth: 0,
-                        borderRadius: 1.5,
-                        bgcolor: primary,
-                        color: '#fff',
-                        boxShadow: 'none',
-                        '&:hover': { bgcolor: primary, filter: 'brightness(0.92)', boxShadow: 'none' },
-                      }}
-                    >
-                      {tr('Acheter')}
-                    </Button>
-                  </Stack>
-                </Box>
-              </Box>
-            </Grid>
-          );
-        })}
-        {products.length === 0 && (
-          <Grid size={12}>
-            <Alert severity="info" sx={{ borderRadius: 2 }}>
-              {tr('Aucun produit ne correspond à votre recherche. Essayez un autre mot-clé ou parcourez toutes les catégories.')}
-            </Alert>
-          </Grid>
-        )}
-      </Grid>
+      {loading ? (
+        <ShopCatalogSkeleton />
+      ) : sorted.length === 0 ? (
+        <Box sx={{ textAlign: 'center', py: 8, px: 2, bgcolor: '#fff', borderRadius: '14px', border: '1px dashed', borderColor: SHOP.line }}>
+          <SearchOffIcon sx={{ fontSize: 44, color: alpha(SHOP.ink, 0.25), mb: 1 }} />
+          <Typography sx={{ fontWeight: 700, color: SHOP.ink }}>
+            {search ? tr('Aucun résultat') : tr('Aucun produit pour le moment')}
+          </Typography>
+          <Typography sx={{ fontSize: '0.85rem', color: SHOP.muted, mt: 0.5 }}>
+            {search
+              ? tr('Essayez un autre mot-clé ou parcourez toutes les catégories.')
+              : tr('Revenez bientôt, le vendeur ajoute ses articles.')}
+          </Typography>
+          {categoryId !== '' && (
+            <ButtonBase onClick={() => onCategoryChange('')} sx={{ ...pill(true), mt: 2 }}>
+              {tr('Voir tous les produits')}
+            </ButtonBase>
+          )}
+        </Box>
+      ) : (
+        <Box sx={GRID_SX}>
+          {sorted.map((p, index) => (
+            <ProductCard
+              key={p.id}
+              product={p}
+              index={index}
+              showPrices={shop.show_prices}
+              primary={primary}
+              onAdd={(prod) => onAddToCart(prod, 1)}
+              onOpen={onOpenProduct}
+            />
+          ))}
+        </Box>
+      )}
     </>
   );
 }

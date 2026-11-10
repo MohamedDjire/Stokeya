@@ -5,18 +5,33 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from common.throttles import LoginRateThrottle, RegisterRateThrottle
+from common.uploads import validate_uploaded_image
 from .serializers import ProfileUpdateSerializer, RegisterSerializer, UserSerializer
 from .tokens import EmailTokenObtainPairSerializer
 
 
 class RegisterView(generics.CreateAPIView):
     permission_classes = [AllowAny]
+    throttle_classes = [RegisterRateThrottle]
     serializer_class = RegisterSerializer
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
+        try:
+            from dashboard.models import PlatformEvent
+            from dashboard.platform import record_event
+            record_event(
+                kind=PlatformEvent.Kind.REGISTER,
+                path='/register',
+                user=user,
+                company=user.company,
+                meta={'source': 'api'},
+            )
+        except Exception:
+            pass
         refresh = RefreshToken.for_user(user)
         return Response(
             {
@@ -69,6 +84,10 @@ class AvatarUploadView(APIView):
         avatar = request.FILES.get('avatar') or request.FILES.get('photo')
         if not avatar:
             return Response({'detail': 'Fichier avatar requis.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            validate_uploaded_image(avatar)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         from django.contrib.auth import get_user_model
         User = get_user_model()
         user = User.objects.select_related('company').get(pk=request.user.pk)
@@ -78,15 +97,44 @@ class AvatarUploadView(APIView):
 
 
 class LogoutView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
 
     def post(self, request):
+        token = request.data.get('refresh') if isinstance(request.data, dict) else None
+        if token:
+            try:
+                RefreshToken(token).blacklist()
+            except Exception:
+                pass
         return Response({'message': 'Déconnexion réussie.'}, status=status.HTTP_200_OK)
 
 
 class LoginView(TokenObtainPairView):
     permission_classes = [AllowAny]
+    throttle_classes = [LoginRateThrottle]
     serializer_class = EmailTokenObtainPairSerializer
+
+    def post(self, request, *args, **kwargs):
+        response = super().post(request, *args, **kwargs)
+        if response.status_code == 200:
+            try:
+                from django.contrib.auth import get_user_model
+                from dashboard.models import PlatformEvent
+                from dashboard.platform import record_event
+                User = get_user_model()
+                email = (request.data.get('email') or request.data.get('username') or '').strip()
+                user = User.objects.filter(email__iexact=email).select_related('company').first()
+                if user:
+                    record_event(
+                        kind=PlatformEvent.Kind.LOGIN,
+                        path='/login',
+                        user=user,
+                        company=user.company,
+                        meta={'source': 'api'},
+                    )
+            except Exception:
+                pass
+        return response
 
 
 class RefreshView(TokenRefreshView):

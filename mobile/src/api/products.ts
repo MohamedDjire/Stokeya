@@ -106,4 +106,29 @@ export async function uploadProductImage(id: number, image: PickedImage): Promis
   return data as Product;
 }
 
+export async function addProductGalleryImage(id: number, image: PickedImage): Promise<Product> {
+  const form = new FormData();
+  const name = image.name || `product-${id}-gallery.jpg`;
+  form.append('image', {
+    uri: image.uri,
+    name,
+    type: image.mimeType || 'image/jpeg',
+  } as unknown as Blob);
+  const { data } = await api.post(`/products/${id}/gallery/`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 60000,
+  });
+  return data as Product;
+}
+
+export async function deleteProductGalleryImage(id: number, imageId: number): Promise<Product> {
+  const { data } = await api.delete(`/products/${id}/gallery/${imageId}/`);
+  return data as Product;
+}
+
+export async function reorderProductGallery(id: number, ids: number[]): Promise<Product> {
+  const { data } = await api.post(`/products/${id}/gallery/reorder/`, { ids });
+  return data as Product;
+}
+
 export const IMPORT_TEMPLATE_URL = `${API_BASE_URL}/products/import-template/`;

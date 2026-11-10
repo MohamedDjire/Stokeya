@@ -11,3 +11,10 @@ export function hasPlanFeature(
   if (!features?.length) return false;
   return features.includes('all') || features.includes(featureCode);
 }
+
+export function canUseOnlineShop(subscription: {
+  is_valid?: boolean;
+  features?: string[] | null;
+} | null | undefined): boolean {
+  return Boolean(subscription?.is_valid && hasPlanFeature(subscription.features, FEATURE_ONLINE_SHOP));
+}

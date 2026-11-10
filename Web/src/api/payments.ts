@@ -19,6 +19,7 @@ export interface WaveCheckout {
   currency: string;
   wave_launch_url: string;
   launch_url: string;
+  instructions?: string;
   status: string;
   created_at: string;
 }
@@ -66,31 +67,68 @@ export async function createWaveCheckout(
   return data as { checkout: WaveCheckout; sale: Sale };
 }
 
-export interface SasPayMethodGroup {
-  code: 'mobile_money' | 'card' | 'other' | string;
+export interface PaymentMethodOption {
+  code: string;
   label: string;
-  methods: { code: string; label: string }[];
+  kind: 'mobile_money' | 'card' | 'other' | string;
+  requires_phone: boolean;
+  requires_otp: boolean;
+  otp_hint?: string;
 }
 
-export async function fetchSasPayMethods(): Promise<{ country: string; groups: SasPayMethodGroup[] }> {
-  const { data } = await api.get('/payments/saspay/methods/');
-  return data as { country: string; groups: SasPayMethodGroup[] };
+export interface PaymentMethodGroup {
+  code: string;
+  label: string;
+  methods: PaymentMethodOption[];
 }
 
-export async function createSasPaySaleCheckout(saleId: number) {
-  const { data } = await api.post('/payments/saspay/checkout/', { sale_id: saleId });
+export async function fetchPaymentMethods(country?: string | null): Promise<{
+  country: string;
+  country_name: string;
+  dial_code: string;
+  local_phone_length?: number;
+  groups: PaymentMethodGroup[];
+}> {
+  const { data } = await api.get('/payments/saspay/methods/', {
+    params: country ? { country } : undefined,
+  });
+  return data;
+}
+
+export async function createSalePayment(
+  saleId: number,
+  network = 'hosted',
+  phone?: string,
+  otp?: string,
+  country?: string,
+) {
+  const { data } = await api.post('/payments/saspay/checkout/', {
+    sale_id: saleId,
+    network: network || 'hosted',
+    phone,
+    otp,
+    country,
+  });
   return data as { checkout: WaveCheckout; sale: Sale };
 }
 
-export async function createSasPaySubscriptionCheckout(
+export async function createSubscriptionPayment(
   planCode: string,
   billingCycle: 'monthly' | 'annual',
-  months?: number,
+  months: number | undefined,
+  network = 'hosted',
+  phone?: string,
+  otp?: string,
+  country?: string,
 ) {
   const { data } = await api.post('/payments/saspay/checkout/', {
     plan_code: planCode,
     billing_cycle: billingCycle,
     months: months ?? (billingCycle === 'annual' ? 12 : 1),
+    network: network || 'hosted',
+    phone,
+    otp,
+    country,
   });
   return data as { checkout: SubscriptionWaveCheckout };
 }

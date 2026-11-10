@@ -16,6 +16,7 @@ import {
   type OnlineShop,
   type Warehouse,
 } from '../api/sites';
+import { fetchSubscription, hasFeature, type Subscription } from '../api/subscription';
 import { colors, spacing } from '../theme/colors';
 
 type Tab = 'main' | 'pos' | 'warehouses' | 'shop';
@@ -28,6 +29,8 @@ export default function SitesScreen() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [shop, setShop] = useState<OnlineShop | null>(null);
+  const [subscription, setSubscription] = useState<Subscription | null>(null);
+  const canOnlineShop = hasFeature(subscription, 'online_shop');
   const [showPosForm, setShowPosForm] = useState(false);
   const [posForm, setPosForm] = useState({ name: '', phone: '', address: '' });
   const [whForm, setWhForm] = useState({ name: '' });
@@ -38,19 +41,29 @@ export default function SitesScreen() {
   const storageWh = useMemo(() => warehouses.filter((w) => !w.is_pos_stock), [warehouses]);
 
   const load = useCallback(async () => {
-    const [b, w, s] = await Promise.all([
+    const [b, w, s, sub] = await Promise.all([
       fetchBranches(),
       fetchWarehouses(),
       fetchOnlineShop().catch(() => null),
+      fetchSubscription().catch(() => null),
     ]);
     setBranches(b);
     setWarehouses(w);
-    if (s) setShop(s);
+    setSubscription(sub);
+    if (s && (s as OnlineShop & { feature_available?: boolean }).feature_available !== false && s.id) {
+      setShop(s);
+    } else {
+      setShop(null);
+    }
   }, []);
 
   useEffect(() => {
     load().finally(() => setLoading(false));
   }, [load]);
+
+  useEffect(() => {
+    if (!canOnlineShop && tab === 'shop') setTab('main');
+  }, [canOnlineShop, tab]);
 
   const createPos = async () => {
     if (!posForm.name.trim()) return;
@@ -115,7 +128,10 @@ export default function SitesScreen() {
     <View style={styles.container}>
       <AppHeader>
         <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <Appbar.Content title="Sites & boutique" subtitle="Siège, POS, entrepôts, boutique en ligne" />
+        <Appbar.Content
+          title="Sites & boutique"
+          subtitle={canOnlineShop ? 'Siège, POS, entrepôts, boutique en ligne' : 'Siège, POS, entrepôts'}
+        />
       </AppHeader>
 
       <SegmentedButtons
@@ -126,7 +142,7 @@ export default function SitesScreen() {
           { value: 'main', label: 'Siège' },
           { value: 'pos', label: 'POS' },
           { value: 'warehouses', label: 'Entrepôts' },
-          { value: 'shop', label: 'En ligne' },
+          ...(canOnlineShop ? [{ value: 'shop', label: 'En ligne' }] : []),
         ]}
       />
 

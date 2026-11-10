@@ -1,7 +1,7 @@
 ﻿from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Q
 from django.utils import timezone
 
 from inventory.models import MovementType
@@ -30,6 +30,34 @@ class ShopError(Exception):
     pass
 
 
+def _normalize_attributes(raw):
+    """Normalize flexible product options for the public shop payload."""
+    if not isinstance(raw, list):
+        return []
+    rows = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get('name') or '').strip()
+        values_raw = item.get('values') or []
+        if not name or not isinstance(values_raw, (list, tuple)):
+            continue
+        values = []
+        seen = set()
+        for value in values_raw:
+            text = str(value or '').strip()
+            if not text:
+                continue
+            key = text.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            values.append(text)
+        if values:
+            rows.append({'name': name, 'values': values})
+    return rows
+
+
 ALLOWED_TRANSITIONS = {
     ShopOrderStatus.PENDING: {ShopOrderStatus.VALIDATED, ShopOrderStatus.CANCELLED},
     ShopOrderStatus.VALIDATED: {ShopOrderStatus.PREPARING, ShopOrderStatus.CANCELLED},
@@ -46,23 +74,40 @@ ALLOWED_TRANSITIONS = {
 }
 
 
-def get_online_shop(slug=None, code=None):
+SHOP_CLOSED_MESSAGE = (
+    'Boutique fermée. Veuillez contacter le vendeur.'
+)
+
+
+def company_online_shop_open(company) -> bool:
     from companies.limits import company_has_feature
     from companies.plans import FEATURE_ONLINE_SHOP
+    return company_has_feature(company, FEATURE_ONLINE_SHOP)
+
+
+def resolve_public_shop(identifier):
+    """Retourne (shop, status) avec status = open | closed | not_found."""
+    from django.db.models import Q
     from .models import OnlineShop
 
-    qs = OnlineShop.objects.filter(enabled=True).select_related('company', 'fulfillment_branch')
-    shop = None
-    if slug:
-        shop = qs.filter(slug=slug).first()
-    if shop is None and code:
-        shop = qs.filter(code=code).first()
+    shop = (
+        OnlineShop.objects.filter(Q(slug=identifier) | Q(code=identifier))
+        .select_related('company', 'fulfillment_branch')
+        .first()
+    )
     if shop is None:
+        return None, 'not_found'
+    if not shop.enabled or not company_online_shop_open(shop.company):
+        return shop, 'closed'
+    return shop, 'open'
+
+
+def get_online_shop(slug=None, code=None):
+    identifier = slug or code
+    if not identifier:
         return None
-    # Pack Starter (3000 F) : pas de boutique en ligne publique
-    if not company_has_feature(shop.company, FEATURE_ONLINE_SHOP):
-        return None
-    return shop
+    shop, status = resolve_public_shop(identifier)
+    return shop if status == 'open' else None
 
 
 def get_shop_branch(slug=None, code=None):
@@ -94,15 +139,20 @@ def _location_hint(product, warehouse):
     return ''
 
 
-def get_shop_products(online_shop, search=None, category_id=None, sort=None):
+def get_shop_products(online_shop, search=None, category_id=None, sort=None, product_id=None):
     from inventory.services import average_positive_quantity, classify_stock
+    from products.gallery import gallery_urls
 
     branch = online_shop.fulfillment_branch
     warehouse = get_shop_warehouse(branch)
     products = Product.objects.filter(
         company=online_shop.company, is_active=True,
-    ).select_related('category', 'brand', 'unit').prefetch_related('barcodes', 'stock_levels')
+    ).select_related('category', 'brand', 'unit').prefetch_related(
+        'barcodes', 'stock_levels', 'gallery',
+    )
 
+    if product_id:
+        products = products.filter(id=product_id)
     if search:
         products = products.filter(
             Q(name__icontains=search) | Q(sku__icontains=search) | Q(barcodes__code__icontains=search)
@@ -139,17 +189,20 @@ def get_shop_products(online_shop, search=None, category_id=None, sort=None):
                 stock_qty = available = Decimal('0')
                 reserved = Decimal('0')
         status = classify_stock(raw_qty, product.min_stock, avg_qty)
+        images = gallery_urls(product)
         rows.append({
             'id': product.id,
             'name': product.name,
             'description': product.description,
-            'image': product.image.url if product.image else None,
+            'image': images[0] if images else None,
+            'images': images,
             'category': product.category.name if product.category else None,
             'category_id': product.category_id,
             'brand': product.brand.name if product.brand else None,
             'sku': product.sku or '',
             'barcode': _primary_barcode(product),
             'packaging': product.packaging or (product.unit.abbreviation if product.unit_id else 'unite'),
+            'attributes': _normalize_attributes(getattr(product, 'attributes', None)),
             'sale_price': product.sale_price if online_shop.show_prices else None,
             'wholesale_price': product.resolved_wholesale_unit_price() if online_shop.show_prices else None,
             'wholesale_min_qty': product.wholesale_min_qty,
@@ -163,6 +216,13 @@ def get_shop_products(online_shop, search=None, category_id=None, sort=None):
             'location_hint': _location_hint(product, warehouse) if warehouse else '',
         })
     return rows
+
+
+def get_shop_product(online_shop, product_id):
+    rows = get_shop_products(online_shop, product_id=product_id)
+    if not rows:
+        raise ShopError('Produit introuvable.')
+    return rows[0]
 
 
 def lookup_product(online_shop, code):
@@ -191,12 +251,14 @@ def lookup_product(online_shop, code):
 
 
 def get_shop_home(online_shop):
-    from categories.models import Category
     all_products = get_shop_products(online_shop)
-    categories = list(
-        Category.objects.filter(company=online_shop.company, is_active=True)
-        .order_by('name').values('id', 'name')[:40]
-    )
+    used = {}
+    for product in all_products:
+        category_id = product.get('category_id')
+        name = product.get('category')
+        if category_id and name and category_id not in used:
+            used[category_id] = {'id': category_id, 'name': name}
+    categories = sorted(used.values(), key=lambda item: str(item['name']).casefold())[:40]
     newest = get_shop_products(online_shop, sort='newest')[:12]
     return {
         'shop': {
@@ -343,12 +405,36 @@ def mark_order_paid(order, user=None, payment_reference=''):
     return order
 
 
+def _plain_qty(qty):
+    qty = Decimal(str(qty or 0))
+    if qty == qty.to_integral():
+        return str(int(qty))
+    return format(qty.normalize(), 'f')
+
+
+def _clean_options(raw):
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): str(v) for k, v in raw.items() if v not in (None, '')}
+
+
 def _generate_order_reference(company):
-    today = timezone.now().strftime('%Y%m%d')
-    prefix = f'CMD-{today}-'
-    last = ShopOrder.objects.filter(company=company, reference__startswith=prefix).aggregate(Max('reference'))['reference__max']
-    num = int(last.split('-')[-1]) + 1 if last else 1
-    return f'{prefix}{num:04d}'
+    last = (
+        ShopOrder.objects.filter(company=company, reference__startswith='CMD-')
+        .order_by('-id')
+        .values_list('reference', flat=True)
+        .first()
+    )
+    num = 1
+    if last:
+        tail = str(last).rsplit('-', 1)[-1]
+        if tail.isdigit():
+            num = int(tail) + 1
+    ref = f'CMD-{num}'
+    while ShopOrder.objects.filter(company=company, reference=ref).exists():
+        num += 1
+        ref = f'CMD-{num}'
+    return ref
 
 
 def _append_history(order, status, user=None, note=''):
@@ -369,6 +455,8 @@ def create_shop_order(online_shop, items_data, customer_data, **extra):
     if not items_data:
         raise ShopError('La commande doit contenir au moins un article.')
     company = online_shop.company
+    if not company_online_shop_open(company):
+        raise ShopError(SHOP_CLOSED_MESSAGE)
     branch = online_shop.fulfillment_branch
     if not branch or not getattr(branch, 'is_main', True):
         from branches.models import Branch
@@ -429,6 +517,7 @@ def create_shop_order(online_shop, items_data, customer_data, **extra):
             'barcode': _primary_barcode(product), 'packaging': product.packaging or '',
             'location_hint': _location_hint(product, warehouse), 'quantity': quantity,
             'unit_price': unit_price, 'discount': discount, 'tax_rate': tax_rate, 'total': line_total,
+            'options': _clean_options(item.get('options')),
         })
 
     delivery_fee = Decimal(str(extra.get('delivery_fee', 0) or 0))
@@ -605,6 +694,7 @@ def update_order_items(order, items_data, user=None, notify_client=True):
             location_hint=_location_hint(product, warehouse) if warehouse else '',
             quantity=quantity, unit_price=unit_price, discount=discount, tax_rate=tax_rate,
             total=line_ht + line_tax,
+            options=_clean_options(item.get('options')),
         )
     order.subtotal = subtotal
     order.tax_amount = tax_amount
@@ -620,8 +710,9 @@ def update_order_items(order, items_data, user=None, notify_client=True):
 def get_picking_list(order):
     lines = [{
         'product_id': item.product_id, 'product_name': item.product_name, 'sku': item.sku,
-        'barcode': item.barcode, 'packaging': item.packaging, 'quantity': str(item.quantity),
+        'barcode': item.barcode, 'packaging': item.packaging, 'quantity': _plain_qty(item.quantity),
         'location': item.location_hint or '-',
+        'options': _clean_options(item.options),
     } for item in order.items.select_related('product').all()]
     lines.sort(key=lambda x: x['location'])
     return {'reference': order.reference, 'customer': f'{order.first_name} {order.last_name}'.strip(), 'status': order.status, 'lines': lines}

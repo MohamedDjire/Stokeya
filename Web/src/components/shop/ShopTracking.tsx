@@ -10,8 +10,10 @@ import {
   PAYMENT_STATUS_LABELS,
   SHOP_ORDER_STATUS_COLORS,
   SHOP_ORDER_STATUS_LABELS,
+  formatItemOptions,
+  optionsForItem,
 } from '../../api/shop';
-import { formatCurrency, formatDate } from '../../utils/format';
+import { formatCurrency, formatDate, formatQty } from '../../utils/format';
 import { TRACK_STEPS, trackStepIndex } from './utils';
 import { useLocale } from '../../locale/useLocale';
 
@@ -171,18 +173,20 @@ export default function ShopTracking({
                     {(trackResult.items?.length ?? 0) > 0 && (
                       <>
                         <Divider sx={{ my: 2 }} />
-                        <Typography variant="subtitle2" fontWeight={700} gutterBottom>{tr('Détail')}</Typography>
                         <Stack spacing={0.75}>
-                          {trackResult.items!.map((item) => (
-                            <Stack key={item.id} direction="row" justifyContent="space-between">
-                              <Typography variant="body2">
-                                {item.product_name} × {item.quantity}
+                          {trackResult.items!.map((item) => {
+                            const vars = formatItemOptions(optionsForItem(item, trackResult.client_note || trackResult.comment));
+                            return (
+                            <Stack key={item.id} direction="row" justifyContent="space-between" spacing={2}>
+                              <Typography variant="body2" noWrap sx={{ flex: 1, minWidth: 0 }}>
+                                {item.product_name}{vars ? ` ${vars}` : ''}{' × '}{formatQty(item.quantity)}
                               </Typography>
-                              <Typography variant="body2" fontWeight={600}>
+                              <Typography variant="body2" fontWeight={600} sx={{ whiteSpace: 'nowrap' }}>
                                 {formatCurrency(item.total)}
                               </Typography>
                             </Stack>
-                          ))}
+                            );
+                          })}
                         </Stack>
                       </>
                     )}

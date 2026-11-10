@@ -1,0 +1,443 @@
+import { useEffect, useState } from 'react';
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Dialog,
+  IconButton,
+  Stack,
+  Tooltip,
+  Typography,
+  alpha,
+  useMediaQuery,
+  useTheme,
+} from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import CloseIcon from '@mui/icons-material/Close';
+import ShareIcon from '@mui/icons-material/IosShare';
+import RemoveIcon from '@mui/icons-material/Remove';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
+import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
+import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
+import type { ShopInfo, ShopProduct } from '../../api/shop';
+import { formatCurrency, formatNumber } from '../../utils/format';
+import { useLocale } from '../../locale/useLocale';
+import { shareShopProduct, shopImageUrl, unitPrice } from './utils';
+import { SHOP, SHOP_EASE, safeAlpha, shopPlaceholderBg, shopPrimary } from './shopTheme';
+import { productStatus } from './ShopCatalog';
+import { SlideUp } from './transitions';
+
+
+interface Props {
+  open: boolean;
+  shop: ShopInfo;
+  product: ShopProduct | null;
+  qty: number;
+  onQtyChange: (qty: number) => void;
+  onAddToCart: (selections?: Record<string, string>) => void;
+  onClose: () => void;
+}
+
+export default function ShopProductDialog({
+  open, shop, product, qty, onQtyChange, onAddToCart, onClose,
+}: Props) {
+  const { tr, version } = useLocale();
+  void version;
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down('md'));
+  const [shareHint, setShareHint] = useState<'idle' | 'shared' | 'copied'>('idle');
+  const [selections, setSelections] = useState<Record<string, string>>({});
+  const [activeImage, setActiveImage] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const primary = shopPrimary(shop.primary_color);
+
+  useEffect(() => {
+    if (!product) {
+      setSelections({});
+      setActiveImage(0);
+      return;
+    }
+    const initial: Record<string, string> = {};
+    (product.attributes || []).forEach((attr) => {
+      if (attr.values[0]) initial[attr.name] = attr.values[0];
+    });
+    setSelections(initial);
+    setShareHint('idle');
+    setActiveImage(0);
+    setExpanded(false);
+  }, [product?.id, open]);
+
+  if (!product) return null;
+
+  const out = productStatus(product) === 'out';
+  const gallery = (product.images && product.images.length
+    ? product.images
+    : (product.image ? [product.image] : [])
+  );
+  const safeIndex = Math.min(activeImage, Math.max(gallery.length - 1, 0));
+  const img = shopImageUrl(gallery[safeIndex] || product.image);
+  const price = unitPrice(product, qty);
+  const retail = Number(product.price || 0);
+  const wholesale = Number(product.wholesale_price || 0);
+  const wholesaleMin = Number(product.wholesale_min_qty || 10);
+  const wholesaleActive = wholesale > 0 && qty >= wholesaleMin;
+  const attributes = product.attributes || [];
+  const meta = [product.brand, product.sku].filter(Boolean);
+  const description = (product.description || '').trim();
+  const longDescription = description.length > 220;
+  const maxQty = shop.show_stock && product.stock_available != null && product.stock_available > 0
+    ? product.stock_available
+    : Infinity;
+
+  const share = async () => {
+    const result = await shareShopProduct(shop, product);
+    if (result === 'cancelled') return;
+    setShareHint(result);
+    window.setTimeout(() => setShareHint('idle'), 1800);
+  };
+
+  const step = (delta: number) => onQtyChange(Math.min(maxQty, Math.max(1, qty + delta)));
+  const go = (delta: number) => setActiveImage((i) => (i + delta + gallery.length) % gallery.length);
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      fullScreen={isPhone}
+      maxWidth="md"
+      fullWidth
+      TransitionComponent={isPhone ? SlideUp : undefined}
+      PaperProps={{
+        sx: {
+          borderRadius: isPhone ? 0 : '18px',
+          overflow: 'hidden',
+          boxShadow: `0 30px 80px ${alpha(SHOP.ink, 0.28)}`,
+        },
+      }}
+      slotProps={{ backdrop: { sx: { bgcolor: alpha(SHOP.ink, 0.5), backdropFilter: 'blur(3px)' } } }}
+    >
+      <IconButton
+        onClick={onClose}
+        aria-label={tr('Fermer')}
+        sx={{
+          position: 'absolute',
+          top: 12,
+          right: 12,
+          zIndex: 3,
+          width: 38,
+          height: 38,
+          bgcolor: alpha('#fff', 0.92),
+          backdropFilter: 'blur(6px)',
+          boxShadow: `0 2px 10px ${alpha(SHOP.ink, 0.15)}`,
+          '&:hover': { bgcolor: '#fff' },
+        }}
+      >
+        <CloseIcon sx={{ fontSize: 20 }} />
+      </IconButton>
+
+      <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, height: { xs: '100%', md: 'auto' }, minHeight: 0 }}>
+        {/* Visuel */}
+        <Box sx={{ flex: { md: '0 0 50%' }, bgcolor: '#F1F4F6', position: 'relative', flexShrink: 0 }}>
+          <Box
+            sx={{
+              position: 'relative',
+              aspectRatio: '1 / 1',
+              maxHeight: { xs: '52vh', md: 'none' },
+              mx: 'auto',
+              width: '100%',
+              background: img ? undefined : shopPlaceholderBg(primary),
+              overflow: 'hidden',
+            }}
+          >
+            {img ? (
+              <Box
+                key={img}
+                component="img"
+                src={img}
+                alt={product.name}
+                sx={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  display: 'block',
+                  animation: `shopFade .35s ${SHOP_EASE}`,
+                  '@keyframes shopFade': { from: { opacity: 0.2 }, to: { opacity: 1 } },
+                }}
+              />
+            ) : (
+              <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: safeAlpha(primary, 0.4) }}>
+                <ImageOutlinedIcon sx={{ fontSize: 56 }} />
+              </Box>
+            )}
+            {gallery.length > 1 && (
+              <>
+                {[-1, 1].map((d) => (
+                  <IconButton
+                    key={d}
+                    onClick={() => go(d)}
+                    aria-label={d < 0 ? tr('Image précédente') : tr('Image suivante')}
+                    sx={{
+                      position: 'absolute',
+                      top: '50%',
+                      [d < 0 ? 'left' : 'right']: 10,
+                      transform: 'translateY(-50%)',
+                      width: 34,
+                      height: 34,
+                      bgcolor: alpha('#fff', 0.88),
+                      '&:hover': { bgcolor: '#fff' },
+                    }}
+                  >
+                    {d < 0 ? <ChevronLeftIcon /> : <ChevronRightIcon />}
+                  </IconButton>
+                ))}
+                <Stack direction="row" spacing={0.6} sx={{ position: 'absolute', bottom: 12, left: 0, right: 0, justifyContent: 'center' }}>
+                  {gallery.map((_, i) => (
+                    <Box
+                      key={i}
+                      sx={{
+                        width: i === safeIndex ? 18 : 6,
+                        height: 6,
+                        borderRadius: '14px',
+                        bgcolor: i === safeIndex ? '#fff' : alpha('#fff', 0.6),
+                        transition: `width .3s ${SHOP_EASE}`,
+                        boxShadow: '0 1px 3px rgba(0,0,0,.25)',
+                      }}
+                    />
+                  ))}
+                </Stack>
+              </>
+            )}
+          </Box>
+          {gallery.length > 1 && !isPhone && (
+            <Stack direction="row" spacing={1} sx={{ p: 1.5, overflowX: 'auto' }}>
+              {gallery.map((src, index) => {
+                const thumb = shopImageUrl(src);
+                const selected = index === safeIndex;
+                return (
+                  <ButtonBase
+                    key={`${src}-${index}`}
+                    onClick={() => setActiveImage(index)}
+                    aria-label={tr('Voir l’image')}
+                    sx={{
+                      width: 58,
+                      height: 58,
+                      flexShrink: 0,
+                      borderRadius: '10px',
+                      overflow: 'hidden',
+                      outline: `2px solid ${selected ? primary : 'transparent'}`,
+                      outlineOffset: 2,
+                      opacity: selected ? 1 : 0.7,
+                      transition: 'opacity .2s, outline-color .2s',
+                      '&:hover': { opacity: 1 },
+                    }}
+                  >
+                    {thumb && <Box component="img" src={thumb} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+                  </ButtonBase>
+                );
+              })}
+            </Stack>
+          )}
+        </Box>
+
+        {/* Informations */}
+        <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
+          <Box sx={{ flex: 1, overflowY: 'auto', px: { xs: 2.25, md: 3.5 }, pt: { xs: 2.25, md: 4 }, pb: 2 }}>
+            {(product.category_name || meta.length > 0) && (
+              <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: SHOP.muted, mb: 0.75 }}>
+                {[product.category_name ? tr(product.category_name) : null, ...meta].filter(Boolean).join(' · ')}
+              </Typography>
+            )}
+            <Typography
+              component="h2"
+              sx={{ fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.25, fontSize: { xs: '1.2rem', md: '1.45rem' }, color: SHOP.ink, pr: { md: 4 } }}
+            >
+              {product.name}
+            </Typography>
+
+            {shop.show_prices && (
+              <Stack direction="row" spacing={1} alignItems="baseline" sx={{ mt: 1.25 }}>
+                <Typography sx={{ fontSize: { xs: '1.35rem', md: '1.6rem' }, fontWeight: 800, letterSpacing: '-0.02em', color: SHOP.ink }}>
+                  {formatCurrency(price)}
+                </Typography>
+                {wholesaleActive && retail > price && (
+                  <Typography sx={{ fontSize: '0.95rem', color: SHOP.muted, textDecoration: 'line-through' }}>
+                    {formatCurrency(retail)}
+                  </Typography>
+                )}
+              </Stack>
+            )}
+
+            {shop.show_prices && wholesale > 0 && (
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={{
+                  mt: 1.25,
+                  px: 1.25,
+                  py: 0.9,
+                  borderRadius: '10px',
+                  bgcolor: wholesaleActive ? alpha('#16A34A', 0.09) : '#FFFBEB',
+                  color: wholesaleActive ? '#15803D' : '#92400E',
+                  transition: 'background-color .3s, color .3s',
+                }}
+              >
+                <LocalOfferOutlinedIcon sx={{ fontSize: 18 }} />
+                <Typography sx={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                  {wholesaleActive
+                    ? tr('Prix de gros appliqué')
+                    : `${formatCurrency(wholesale)} / ${tr('unité dès')} ${wholesaleMin} ${tr('pièces')}`}
+                </Typography>
+              </Stack>
+            )}
+
+            {attributes.map((attr) => (
+              <Box key={attr.name} sx={{ mt: 2.25 }}>
+                <Typography sx={{ fontSize: '0.82rem', fontWeight: 700, color: SHOP.ink, mb: 0.9 }}>
+                  {tr(attr.name)}
+                  {selections[attr.name] && (
+                    <Box component="span" sx={{ color: SHOP.muted, fontWeight: 500 }}> : {selections[attr.name]}</Box>
+                  )}
+                </Typography>
+                <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
+                  {attr.values.map((value) => {
+                    const selected = selections[attr.name] === value;
+                    return (
+                      <ButtonBase
+                        key={`${attr.name}-${value}`}
+                        onClick={() => setSelections((prev) => ({ ...prev, [attr.name]: value }))}
+                        sx={{
+                          minWidth: 44,
+                          height: 38,
+                          px: 1.5,
+                          borderRadius: '10px',
+                          fontSize: '0.82rem',
+                          fontWeight: 600,
+                          border: '1.5px solid',
+                          borderColor: selected ? SHOP.ink : SHOP.line,
+                          bgcolor: selected ? SHOP.ink : '#fff',
+                          color: selected ? '#fff' : SHOP.ink,
+                          transition: 'all .18s',
+                          '&:hover': { borderColor: SHOP.ink },
+                        }}
+                      >
+                        {value}
+                      </ButtonBase>
+                    );
+                  })}
+                </Stack>
+              </Box>
+            ))}
+
+            {description && (
+              <Box sx={{ mt: 2.5 }}>
+                <Typography
+                  sx={{
+                    fontSize: '0.88rem',
+                    lineHeight: 1.65,
+                    color: alpha(SHOP.ink, 0.78),
+                    whiteSpace: 'pre-line',
+                    ...(longDescription && !expanded
+                      ? { display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical', overflow: 'hidden' }
+                      : {}),
+                  }}
+                >
+                  {description}
+                </Typography>
+                {longDescription && (
+                  <ButtonBase onClick={() => setExpanded((v) => !v)} sx={{ mt: 0.5, fontSize: '0.82rem', fontWeight: 700, color: primary }}>
+                    {expanded ? tr('Voir moins') : tr('Voir plus')}
+                  </ButtonBase>
+                )}
+              </Box>
+            )}
+
+            {shop.show_stock && (
+              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 2 }}>
+                <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: out ? '#DC2626' : '#16A34A' }} />
+                <Typography sx={{ fontSize: '0.82rem', color: out ? '#B91C1C' : SHOP.muted, fontWeight: 600 }}>
+                  {out ? tr('Épuisé') : `${formatNumber(product.stock_available ?? 0)} ${tr('en stock')}`}
+                </Typography>
+              </Stack>
+            )}
+          </Box>
+
+          {/* Barre d'action */}
+          <Box
+            sx={{
+              borderTop: '1px solid',
+              borderColor: SHOP.line,
+              px: { xs: 2.25, md: 3.5 },
+              py: 1.75,
+              pb: { xs: 'calc(14px + env(safe-area-inset-bottom))', md: 2.5 },
+              bgcolor: '#fff',
+            }}
+          >
+            <Stack direction="row" spacing={1.25} alignItems="center">
+              <Stack
+                direction="row"
+                alignItems="center"
+                sx={{ height: 48, borderRadius: 999, border: '1.5px solid', borderColor: SHOP.line, flexShrink: 0 }}
+              >
+                <IconButton disabled={out || qty <= 1} onClick={() => step(-1)} aria-label={tr('Moins')} sx={{ width: 44, height: 44 }}>
+                  <RemoveIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+                <Typography sx={{ minWidth: 28, textAlign: 'center', fontWeight: 800, fontSize: '0.95rem' }}>
+                  {formatNumber(qty)}
+                </Typography>
+                <IconButton disabled={out || qty >= maxQty} onClick={() => step(1)} aria-label={tr('Plus')} sx={{ width: 44, height: 44 }}>
+                  <AddIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+              </Stack>
+              <Button
+                variant="contained"
+                disableElevation
+                disabled={out}
+                onClick={() => onAddToCart(selections)}
+                startIcon={<ShoppingBagOutlinedIcon />}
+                sx={{
+                  flex: 1,
+                  height: 48,
+                  borderRadius: 999,
+                  textTransform: 'none',
+                  fontWeight: 800,
+                  fontSize: '0.92rem',
+                  whiteSpace: 'nowrap',
+                  background: primary,
+                  boxShadow: 'none',
+                  transition: `transform .15s ${SHOP_EASE}, filter .2s`,
+                  '&:hover': { background: primary, boxShadow: 'none', filter: 'brightness(0.93)' },
+                  '&:active': { transform: 'scale(.98)' },
+                }}
+              >
+                {out
+                  ? tr('Épuisé')
+                  : shop.show_prices && !isPhone
+                    ? `${tr('Ajouter')} · ${formatCurrency(price * qty)}`
+                    : tr('Ajouter au panier')}
+              </Button>
+              <Tooltip title={shareHint === 'copied' ? tr('Lien copié') : tr('Partager')}>
+                <IconButton
+                  onClick={() => void share()}
+                  aria-label={tr('Partager')}
+                  sx={{
+                    width: 48,
+                    height: 48,
+                    border: '1.5px solid',
+                    borderColor: shareHint !== 'idle' ? '#16A34A' : SHOP.line,
+                    color: shareHint !== 'idle' ? '#16A34A' : SHOP.ink,
+                    flexShrink: 0,
+                  }}
+                >
+                  <ShareIcon sx={{ fontSize: 19 }} />
+                </IconButton>
+              </Tooltip>
+            </Stack>
+          </Box>
+        </Box>
+      </Box>
+    </Dialog>
+  );
+}

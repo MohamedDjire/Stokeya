@@ -1,4 +1,6 @@
-import { api, clearTokens, fetchAllPages, saveTokens } from './client';
+import axios from 'axios';
+import { API_BASE_URL } from '../config/api';
+import { api, clearTokens, fetchAllPages, getRefreshToken, saveTokens } from './client';
 
 export interface User {
   id: number;
@@ -13,6 +15,7 @@ export interface User {
   company_name?: string | null;
   company_logo?: string | null;
   is_company_admin: boolean;
+  is_superuser?: boolean;
   is_active: boolean;
   permissions?: string[];
   role_code?: string | null;
@@ -118,6 +121,11 @@ export interface OptionItem {
   name: string;
 }
 
+export interface ProductAttribute {
+  name: string;
+  values: string[];
+}
+
 export interface Product {
   id: number;
   name: string;
@@ -135,15 +143,24 @@ export interface Product {
   wholesale_min_qty?: string | number | null;
   wholesale_discount_type?: 'price' | 'percent' | 'amount';
   wholesale_discount_value?: string | null;
+  packaging?: string;
+  attributes?: ProductAttribute[];
   tax_rate: string;
   min_stock: string;
   max_stock: string | null;
   total_stock: string;
   stock_status?: 'ok' | 'low' | 'out_of_stock';
   image: string | null;
+  images?: ProductImageItem[];
   track_batches: boolean;
   is_active: boolean;
   barcodes: Array<{ id?: number; code: string; is_primary: boolean }>;
+}
+
+export interface ProductImageItem {
+  id: number | null;
+  url: string;
+  position: number;
 }
 
 export async function login(email: string, password: string) {
@@ -202,8 +219,11 @@ export async function fetchDashboard(): Promise<DashboardData> {
 }
 
 export async function logout() {
+  const refresh = getRefreshToken();
   try {
-    await api.post('/auth/logout/');
+    if (refresh) {
+      await axios.post(`${API_BASE_URL}/auth/logout/`, { refresh }, { timeout: 8000 });
+    }
   } catch {
     /* ignore */
   } finally {
@@ -238,8 +258,18 @@ export async function fetchCategories(): Promise<OptionItem[]> {
   return fetchAllPages<OptionItem>('/categories/');
 }
 
+export async function createCategory(name: string): Promise<OptionItem> {
+  const { data } = await api.post('/categories/', { name: name.trim(), is_active: true });
+  return data as OptionItem;
+}
+
 export async function fetchBrands(): Promise<OptionItem[]> {
   return fetchAllPages<OptionItem>('/brands/');
+}
+
+export async function createBrand(name: string): Promise<OptionItem> {
+  const { data } = await api.post('/brands/', { name: name.trim(), is_active: true });
+  return data as OptionItem;
 }
 
 export async function createProduct(payload: Record<string, unknown>) {
@@ -262,6 +292,25 @@ export async function uploadProductImage(id: number, file: File) {
   const { data } = await api.post(`/products/${id}/upload-image/`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
+  return data as Product;
+}
+
+export async function addProductGalleryImage(id: number, file: File) {
+  const form = new FormData();
+  form.append('image', file);
+  const { data } = await api.post(`/products/${id}/gallery/`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data as Product;
+}
+
+export async function deleteProductGalleryImage(id: number, imageId: number) {
+  const { data } = await api.delete(`/products/${id}/gallery/${imageId}/`);
+  return data as Product;
+}
+
+export async function reorderProductGallery(id: number, ids: number[]) {
+  const { data } = await api.post(`/products/${id}/gallery/reorder/`, { ids });
   return data as Product;
 }
 

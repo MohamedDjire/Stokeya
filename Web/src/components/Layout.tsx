@@ -64,10 +64,15 @@ import {
   markNotificationRead,
   type AppNotification,
 } from '../api/notifications';
-import { formatDate, formatNumber, localizeDigits } from '../utils/format';
+import { formatDate, formatDateTime, formatNumber, localizeDigits } from '../utils/format';
 import { useLocale } from '../locale/useLocale';
 import { StokeyaMark } from '../brand/StokeyaLogo';
+import { SubscriptionAccessProvider } from '../subscription/SubscriptionAccess';
+import SiteFooter from './SiteFooter';
+import AssistantWidget, { openAssistant } from './AssistantWidget';
+import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import { fadeIn } from '../theme/motion';
+import { warmCountryCache } from '../utils/detectCountry';
 
 const DRAWER_WIDTH = 260;
 const POLL_MS = 30000;
@@ -198,6 +203,7 @@ export default function Layout() {
 
   useEffect(() => {
     if (!user) return;
+    warmCountryCache();
     void refreshBadges();
     const id = window.setInterval(() => { void refreshBadges(); }, POLL_MS);
     return () => window.clearInterval(id);
@@ -224,7 +230,10 @@ export default function Layout() {
       }
     }
     setNotifAnchor(null);
-    const link = (n.data?.link as string) || (n.notification_type === 'shop_order' ? '/orders' : '');
+    const orderId = n.data?.order_id;
+    const link = (n.data?.link as string)
+      || (n.notification_type === 'shop_order' && orderId ? `/orders/${orderId}` : '')
+      || (n.notification_type === 'shop_order' ? '/orders' : '');
     if (link) navigate(link);
   };
 
@@ -396,6 +405,7 @@ export default function Layout() {
   );
 
   return (
+    <SubscriptionAccessProvider subscription={subscription}>
     <Box
       sx={{
         display: 'flex',
@@ -433,6 +443,11 @@ export default function Layout() {
             <MenuIcon />
           </IconButton>
           <Box sx={{ flexGrow: 1 }} />
+          <Tooltip title={tr('Aide & assistant')}>
+            <IconButton onClick={openAssistant} sx={{ color: 'text.primary' }} aria-label={tr('Aide & assistant')}>
+              <HelpOutlineIcon />
+            </IconButton>
+          </Tooltip>
           <Tooltip title={tr('Notifications')}>
             <IconButton
               onClick={(e) => void openNotifications(e.currentTarget)}
@@ -524,16 +539,20 @@ export default function Layout() {
                   onClick={() => void handleNotificationClick(n)}
                   sx={{
                     alignItems: 'flex-start',
-                    bgcolor: n.is_read ? 'transparent' : 'action.hover',
+                    bgcolor: n.is_read ? 'transparent' : 'rgba(13,148,136,0.10)',
                     borderBottom: '1px solid',
                     borderColor: 'divider',
                   }}
                 >
                   <ListItemText
                     primary={n.title}
-                    secondary={`${n.message}\n${formatDate(n.created_at)}`}
-                    primaryTypographyProps={{ variant: 'body2', fontWeight: n.is_read ? 500 : 700 }}
-                    secondaryTypographyProps={{ variant: 'caption', whiteSpace: 'pre-line' }}
+                    secondary={`${n.message}\n${formatDateTime(n.created_at)}`}
+                    primaryTypographyProps={{ variant: 'body2', fontWeight: n.is_read ? 500 : 800 }}
+                    secondaryTypographyProps={{
+                      variant: 'caption',
+                      whiteSpace: 'pre-line',
+                      fontWeight: n.is_read ? 400 : 700,
+                    }}
                   />
                 </ListItemButton>
               ))}
@@ -605,20 +624,64 @@ export default function Layout() {
           bgcolor: 'background.default',
           minHeight: '100vh',
           minWidth: 0,
+          ...(location.pathname === '/pos' ? {
+            height: '100dvh',
+            maxHeight: '100dvh',
+            overflow: 'hidden',
+            display: 'flex',
+            flexDirection: 'column',
+          } : {}),
         }}
       >
-        <Toolbar />
-        <Box sx={{ p: { xs: 2, md: 3 }, overflowX: 'auto' }}>
+        <Toolbar sx={{ flexShrink: 0 }} />
+        <Box
+          sx={{
+            p: { xs: 2, md: 3 },
+            overflowX: 'auto',
+            ...(location.pathname === '/pos' ? {
+              flex: 1,
+              minHeight: 0,
+              overflow: 'hidden',
+              display: 'flex',
+              flexDirection: 'column',
+              p: { xs: 1.25, md: 2 },
+              pb: { xs: 1.25, md: 2 },
+            } : {}),
+          }}
+        >
           {subscriptionAlert && location.pathname !== '/subscription' && (
             <Alert
               severity={subscription?.is_valid ? (Number(subscription.days_remaining) <= 3 ? 'error' : 'warning') : 'error'}
-              sx={{ mb: 2 }}
+              sx={
+                subscription?.is_valid
+                  ? { mb: 2 }
+                  : {
+                      mb: 2,
+                      bgcolor: '#C62828',
+                      color: '#fff',
+                      fontWeight: 700,
+                      '& .MuiAlert-icon': { color: '#fff' },
+                      '& .MuiAlert-message': { fontSize: '0.98rem' },
+                    }
+              }
               action={(
-                <Button color="inherit" size="small" onClick={() => navigate('/subscription')}>
+                <Button
+                  color="inherit"
+                  size="small"
+                  data-subscription-ok
+                  variant={subscription?.is_valid ? 'text' : 'outlined'}
+                  sx={subscription?.is_valid ? undefined : { borderColor: '#fff', color: '#fff', fontWeight: 800 }}
+                  onClick={() => navigate('/subscription')}
+                >
                   {tr('Gérer mon abonnement')}
                 </Button>
               )}
             >
+              {!subscription?.is_valid && (
+                <Box component="span" sx={{ display: 'block', fontWeight: 900, letterSpacing: '0.04em', mb: 0.4 }}>
+                  {tr('Abonnement expiré')}
+                </Box>
+              )}
               {subscriptionBannerMessage}
             </Alert>
           )}
@@ -628,12 +691,27 @@ export default function Layout() {
             data-locale={`${activeCurrency}-${version}`}
             sx={{
               animation: `${fadeIn} 0.35s ease`,
+              minHeight: location.pathname === '/pos' ? 0 : { xs: 'calc(100vh - 180px)', md: 'auto' },
+              ...(location.pathname === '/pos' ? {
+                flex: 1,
+                minHeight: 0,
+                overflow: 'hidden',
+                display: 'flex',
+                flexDirection: 'column',
+              } : {}),
             }}
           >
             <Outlet />
           </Box>
+          {location.pathname !== '/pos' && <SiteFooter compact />}
         </Box>
       </Box>
+      <AssistantWidget
+        firstName={user?.first_name || undefined}
+        subscription={subscription}
+        hideFab={location.pathname === '/pos'}
+      />
     </Box>
+    </SubscriptionAccessProvider>
   );
 }

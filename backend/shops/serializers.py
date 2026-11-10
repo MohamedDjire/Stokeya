@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from .models import (
@@ -110,6 +112,7 @@ class ShopProductSerializer(serializers.Serializer):
     name = serializers.CharField()
     description = serializers.CharField(allow_blank=True)
     image = serializers.CharField(allow_null=True)
+    images = serializers.ListField(child=serializers.CharField(), required=False, allow_empty=True)
     category = serializers.CharField(allow_null=True)
     category_id = serializers.IntegerField(allow_null=True, required=False)
     brand = serializers.CharField(allow_null=True)
@@ -126,12 +129,17 @@ class ShopProductSerializer(serializers.Serializer):
     sku = serializers.CharField(allow_blank=True, required=False)
     barcode = serializers.CharField(allow_blank=True, required=False)
     packaging = serializers.CharField(allow_blank=True, required=False)
+    attributes = serializers.ListField(child=serializers.DictField(), required=False, allow_empty=True)
     location_hint = serializers.CharField(allow_blank=True, required=False)
 
 
 class ShopOrderItemInputSerializer(serializers.Serializer):
     product_id = serializers.IntegerField()
     quantity = serializers.DecimalField(max_digits=10, decimal_places=3)
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, required=False)
+    options = serializers.DictField(
+        child=serializers.CharField(allow_blank=True), required=False, allow_null=True,
+    )
 
 
 class ShopOrderCreateSerializer(serializers.Serializer):
@@ -199,7 +207,18 @@ class ShopOrderItemSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'product', 'product_name', 'sku', 'barcode', 'packaging',
             'location_hint', 'quantity', 'unit_price', 'discount', 'tax_rate', 'total',
+            'options',
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        qty = instance.quantity
+        if qty == qty.to_integral():
+            data['quantity'] = str(int(qty))
+        else:
+            data['quantity'] = format(qty.normalize(), 'f')
+        data['options'] = instance.options or {}
+        return data
 
 
 class ShopOrderSerializer(serializers.ModelSerializer):
@@ -232,7 +251,10 @@ class ShopOrderSerializer(serializers.ModelSerializer):
         return obj.items.count()
 
     def get_total_quantity(self, obj):
-        return str(sum((i.quantity for i in obj.items.all()), start=0))
+        total = sum((i.quantity for i in obj.items.all()), start=Decimal('0'))
+        if total == total.to_integral():
+            return str(int(total))
+        return format(total.normalize(), 'f')
 
 
 class ShopOrderStatusUpdateSerializer(serializers.Serializer):

@@ -1,0 +1,13 @@
+DirectoryIndex index.html
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+  RewriteCond %{HTTP_HOST} ^www\.stokeya\.com$ [NC]
+  RewriteRule ^(.*)$ https://stokeya.com/$1 [R=301,L]
+  RewriteRule ^index\.html$ - [L]
+  RewriteRule ^(robots\.txt|sitemap\.xml)$ - [L]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule . /index.html [L]
+</IfModule>

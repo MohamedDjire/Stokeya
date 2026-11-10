@@ -6,7 +6,7 @@ import {
   register as apiRegister,
   type User,
 } from '../api/auth';
-import { clearTokens, getAccessToken, getApiErrorMessage } from '../api/client';
+import { cacheUser, getApiErrorMessage, hasPersistedSession, readCachedUser } from '../api/client';
 
 interface AuthState {
   user: User | null;
@@ -22,29 +22,18 @@ const initialState: AuthState = {
   error: null,
 };
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timeout')), ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      },
-    );
-  });
-}
-
 export const bootstrapAuth = createAsyncThunk('auth/bootstrap', async () => {
-  if (!getAccessToken()) throw new Error('no token');
+  if (!hasPersistedSession()) throw new Error('no token');
   try {
-    return await withTimeout(fetchMe(), 5000);
+    const user = await fetchMe();
+    cacheUser(user);
+    return user;
   } catch {
-    clearTokens();
-    throw new Error('session expired');
+    const cached = readCachedUser<User>();
+    if (cached && hasPersistedSession()) return cached;
+    if (!hasPersistedSession()) throw new Error('session expired');
+    if (cached) return cached;
+    throw new Error('offline');
   }
 });
 
@@ -53,7 +42,9 @@ export const loginThunk = createAsyncThunk(
   async (payload: { email: string; password: string }, { rejectWithValue }) => {
     try {
       await apiLogin(payload.email, payload.password);
-      return await fetchMe();
+      const user = await fetchMe();
+      cacheUser(user);
+      return user;
     } catch (err) {
       return rejectWithValue(getApiErrorMessage(err, 'Identifiants invalides.'));
     }
@@ -83,7 +74,9 @@ export const registerThunk = createAsyncThunk(
   ) => {
     try {
       await apiRegister(payload);
-      return await fetchMe();
+      const user = await fetchMe();
+      cacheUser(user);
+      return user;
     } catch (err) {
       return rejectWithValue(getApiErrorMessage(err, "Inscription impossible."));
     }
@@ -116,7 +109,13 @@ const authSlice = createSlice({
         state.busy = false;
       })
       .addCase(bootstrapAuth.rejected, (state) => {
-        state.status = 'unauthenticated';
+        const cached = readCachedUser<User>();
+        if (cached) {
+          state.user = cached;
+          state.status = 'authenticated';
+        } else {
+          state.status = 'unauthenticated';
+        }
         state.busy = false;
       })
       .addCase(loginThunk.pending, (state) => {

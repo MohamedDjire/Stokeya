@@ -20,7 +20,6 @@ export default function PaymentSuccessPage() {
 
   const [loading, setLoading] = useState(isPayPalReturn || isSasPayReturn);
   const [error, setError] = useState<string | null>(null);
-  const [confirmed, setConfirmed] = useState(!isPayPalReturn && !isSasPayReturn);
   const [pendingNote, setPendingNote] = useState<string | null>(null);
 
   useEffect(() => {
@@ -29,7 +28,6 @@ export default function PaymentSuccessPage() {
     (async () => {
       try {
         await capturePayPalOrder(paypalToken);
-        if (!cancelled) setConfirmed(true);
       } catch (err) {
         if (!cancelled) {
           setError(getApiErrorMessage(err, tr('La confirmation PayPal a échoué.')));
@@ -52,7 +50,6 @@ export default function PaymentSuccessPage() {
         const status = await fetchSasPayStatus({ client_reference: sasRef });
         if (cancelled) return;
         if (status.status === 'completed' || status.payment_status === 'paid') {
-          setConfirmed(true);
           setLoading(false);
           return;
         }
@@ -62,7 +59,7 @@ export default function PaymentSuccessPage() {
           return;
         }
         if (attempts >= 8) {
-          setPendingNote(tr('SasPay n’a pas encore confirmé le paiement. L’abonnement s’activera automatiquement dès que le serveur reçoit la preuve.'));
+          setPendingNote(tr('Le paiement n’est pas encore confirmé. Il sera enregistré automatiquement dès réception de la preuve.'));
           setLoading(false);
           return;
         }
@@ -93,7 +90,7 @@ export default function PaymentSuccessPage() {
               <CircularProgress sx={{ mb: 2 }} />
               <Typography color="text.secondary">
                 {isSasPayReturn
-                  ? tr('Confirmation du paiement auprès de SasPay…')
+                  ? tr('Confirmation du paiement…')
                   : tr('Confirmation PayPal en cours…')}
               </Typography>
             </>
@@ -108,7 +105,7 @@ export default function PaymentSuccessPage() {
               ) : (
                 <Alert severity="success" sx={{ mb: 3, textAlign: 'left' }}>
                   {isSasPayReturn
-                    ? tr('Paiement confirmé par SasPay. STOKEYA a enregistré la transaction.')
+                    ? tr('Paiement confirmé. STOKEYA a enregistré la transaction.')
                     : isPayPalReturn
                       ? tr('Votre paiement PayPal a été confirmé. Votre compte sera mis à jour automatiquement.')
                       : tr('Votre paiement a été confirmé. Votre compte sera mis à jour automatiquement.')}

@@ -38,7 +38,7 @@ class UserSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'username', 'email', 'phone', 'first_name', 'last_name',
             'full_name', 'avatar', 'company', 'company_name', 'company_logo',
-            'is_company_admin', 'is_active', 'permissions',
+            'is_company_admin', 'is_superuser', 'is_active', 'permissions',
             'role_code', 'flags', 'scope',
             'assigned_branch', 'assigned_branch_name',
             'assigned_warehouse', 'assigned_cash_register', 'assigned_cash_register_name',

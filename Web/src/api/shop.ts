@@ -48,6 +48,7 @@ export interface ShopProduct {
   barcode: string;
   packaging: string;
   image: string | null;
+  images?: string[];
   price: string | null;
   wholesale_price: string | null;
   wholesale_min_qty?: number | string | null;
@@ -58,7 +59,9 @@ export interface ShopProduct {
   reserved?: number | null;
   category_name?: string | null;
   category_id?: number | null;
+  brand?: string | null;
   description?: string;
+  attributes?: Array<{ name: string; values: string[] }>;
   in_stock?: boolean;
   location_hint?: string;
 }
@@ -68,6 +71,7 @@ export interface ShopOrderItemPayload {
   quantity: number;
   unit_price?: number;
   discount?: number;
+  options?: Record<string, string>;
 }
 
 export interface ShopOrderPayload {
@@ -95,6 +99,49 @@ export interface ShopOrderItem {
   discount: string;
   tax_rate: string;
   total: string;
+  options?: Record<string, string>;
+}
+
+export function formatItemOptions(options?: Record<string, string> | null): string {
+  if (!options || typeof options !== 'object') return '';
+  return Object.entries(options)
+    .filter(([, value]) => value != null && String(value).trim() !== '')
+    .map(([, value]) => String(value).trim())
+    .join('/');
+}
+
+/** Anciennes commandes : « Options: Boubou (Couleur: Rouge, Taille: XL) | … » dans la note. */
+export function parseOptionsNote(note?: string | null): Record<string, Record<string, string>> {
+  if (!note) return {};
+  const match = note.match(/Options:\s*(.+)$/im);
+  if (!match) return {};
+  const byProduct: Record<string, Record<string, string>> = {};
+  for (const part of match[1].split('|')) {
+    const piece = part.trim().match(/^(.+?)\s*\((.+)\)\s*$/);
+    if (!piece) continue;
+    const opts: Record<string, string> = {};
+    for (const pair of piece[2].split(',')) {
+      const sep = pair.indexOf(':');
+      if (sep < 0) continue;
+      const value = pair.slice(sep + 1).trim();
+      if (value) opts[pair.slice(0, sep).trim()] = value;
+    }
+    if (Object.keys(opts).length) byProduct[piece[1].trim()] = opts;
+  }
+  return byProduct;
+}
+
+export function stripOptionsNote(note?: string | null): string {
+  if (!note) return '';
+  return note.replace(/\n?Options:\s*.+$/gim, '').trim();
+}
+
+export function optionsForItem(
+  item: { product_name: string; options?: Record<string, string> | null },
+  note?: string | null,
+): Record<string, string> {
+  if (item.options && Object.keys(item.options).length) return item.options;
+  return parseOptionsNote(note)[item.product_name] || {};
 }
 
 export interface ShopOrderResult {
@@ -156,7 +203,10 @@ function normalizeProduct(p: Record<string, unknown>): ShopProduct {
     sku: String(p.sku || ''),
     barcode: String(p.barcode || ''),
     packaging: String(p.packaging || 'unité'),
-    image: (p.image as string) || null,
+    image: (p.image as string) || (Array.isArray(p.images) ? String(p.images[0] || '') : null) || null,
+    images: Array.isArray(p.images)
+      ? p.images.map((url) => String(url || '')).filter(Boolean)
+      : ((p.image as string) ? [String(p.image)] : []),
     price: p.sale_price != null ? String(p.sale_price) : (p.price != null ? String(p.price) : null),
     wholesale_price: p.wholesale_price != null ? String(p.wholesale_price) : null,
     wholesale_min_qty: p.wholesale_min_qty != null ? Number(p.wholesale_min_qty) : 10,
@@ -169,7 +219,18 @@ function normalizeProduct(p: Record<string, unknown>): ShopProduct {
     reserved: p.reserved_quantity != null ? Number(p.reserved_quantity) : null,
     category_name: (p.category as string) || (p.category_name as string) || null,
     category_id: p.category_id != null ? Number(p.category_id) : null,
+    brand: (p.brand as string) || null,
     description: (p.description as string) || '',
+    attributes: Array.isArray(p.attributes)
+      ? (p.attributes as Array<{ name?: string; values?: unknown }>)
+          .map((attr) => ({
+            name: String(attr?.name || '').trim(),
+            values: Array.isArray(attr?.values)
+              ? attr.values.map((v) => String(v || '').trim()).filter(Boolean)
+              : [],
+          }))
+          .filter((attr) => attr.name && attr.values.length > 0)
+      : [],
     in_stock: Boolean(p.in_stock ?? true),
     location_hint: String(p.location_hint || ''),
   };
@@ -200,6 +261,18 @@ export async function fetchShopProducts(slug: string, search?: string, category?
     params: { search: search || undefined, category: category || undefined },
   });
   return (data.results ?? data).map(normalizeProduct);
+}
+
+export async function fetchShopProduct(slug: string, productId: number): Promise<ShopProduct> {
+  const { data } = await publicApi.get(`/shop/${slug}/products/${productId}/`);
+  return normalizeProduct(data);
+}
+
+/** Lien public partageable vers un produit de la boutique. */
+export function shopProductShareUrl(shopSlug: string, productId: number): string {
+  const path = `/shop/${shopSlug}/p/${productId}`;
+  if (typeof window === 'undefined') return path;
+  return `${window.location.origin}${path}`;
 }
 
 export async function lookupShopProduct(slug: string, code: string): Promise<ShopProduct> {
@@ -297,6 +370,7 @@ export async function fetchPickingList(id: number) {
     status: string;
     lines: Array<{
       product_name: string; sku: string; quantity: string; location: string; packaging: string;
+      options?: Record<string, string>;
     }>;
   };
 }

@@ -135,7 +135,7 @@ export default function LoginPage() {
                   sx={{ color: '#0D9488', '&.Mui-checked': { color: '#0D9488' } }}
                 />
               )}
-              label={<Box component="span" sx={{ fontSize: 14, color: '#64748B' }}>{tr('Se souvenir de moi')}</Box>}
+              label={<Box component="span" sx={{ fontSize: 14, color: '#64748B' }}>{tr('Rester connecté')}</Box>}
             />
             <Link
               component={RouterLink}

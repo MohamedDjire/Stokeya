@@ -40,6 +40,7 @@ import { API_BASE_URL } from '../config/api';
 import { getAccessToken, getApiErrorMessage } from '../api/client';
 import { formatDate } from '../utils/format';
 import { useLocale } from '../locale/useLocale';
+import { assertWritable } from '../subscription/lock';
 
 const ACCEPT = '.xlsx,.xls,.csv';
 
@@ -154,6 +155,7 @@ export default function ProductImportPage() {
   };
 
   const confirmImport = async () => {
+    if (!assertWritable()) return;
     if (!batchId) return;
     if (incompleteCount > 0) {
       setError(tr(`Complétez les ${incompleteCount} ligne(s) avec nom ou prix manquant avant de valider.`));

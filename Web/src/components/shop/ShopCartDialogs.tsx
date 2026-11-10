@@ -1,19 +1,31 @@
 import {
-  Alert, Avatar, Badge, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle,
-  Divider, Fab, IconButton, MenuItem, Paper, Stack, TextField, Typography, alpha, Zoom,
+  Alert, Avatar, Badge, Box, Button, ButtonBase, CircularProgress, Dialog, DialogContent, Drawer,
+  Fab, IconButton, Slide, Stack, TextField, Typography, alpha, keyframes, useMediaQuery, useTheme, Zoom,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import AddIcon from '@mui/icons-material/Add';
 import RemoveIcon from '@mui/icons-material/Remove';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
-import ShoppingCartCheckoutIcon from '@mui/icons-material/ShoppingCartCheckout';
-import type { ShopInfo, ShopOrderResult } from '../../api/shop';
-import { formatCurrency, formatNumber } from '../../utils/format';
+import CheckIcon from '@mui/icons-material/Check';
+import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
+import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
+import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import { useState } from 'react';
+import { formatItemOptions, type ShopInfo, type ShopOrderResult } from '../../api/shop';
+import { formatCurrency, formatNumber, formatQty } from '../../utils/format';
 import { availablePaymentMethods, shopImageUrl, unitPrice, type ShopPaymentChoice } from './utils';
 import type { CartLine } from './ShopQuickOrder';
-import { shopPrimary } from './shopTheme';
+import { SHOP, SHOP_EASE, safeAlpha, shopPrimary } from './shopTheme';
 import { useLocale } from '../../locale/useLocale';
+import { SlideUp } from './transitions';
+
+const scaleIn = keyframes`
+  0% { transform: scale(.4); opacity: 0; }
+  60% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); }
+`;
 
 export interface CheckoutForm {
   customer_name: string;
@@ -29,6 +41,7 @@ export interface CheckoutForm {
 interface CartProps {
   open: boolean;
   lines: CartLine[];
+  cartOptions?: Record<number, Record<string, string>>;
   subtotalHt: number;
   taxTotal: number;
   grandTotal: number;
@@ -39,75 +52,143 @@ interface CartProps {
   onCheckout: () => void;
 }
 
+function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <Stack direction="row" justifyContent="space-between" alignItems="baseline">
+      <Typography sx={{ fontSize: strong ? '0.95rem' : '0.85rem', fontWeight: strong ? 800 : 500, color: strong ? SHOP.ink : SHOP.muted }}>
+        {label}
+      </Typography>
+      <Typography sx={{ fontSize: strong ? '1.15rem' : '0.88rem', fontWeight: strong ? 800 : 600, color: SHOP.ink }}>
+        {value}
+      </Typography>
+    </Stack>
+  );
+}
+
+/** Panier : tiroir à droite (ordinateur) ou feuille du bas (mobile). */
 export function ShopCartDialog({
-  open, lines, subtotalHt, taxTotal, grandTotal, totalQty, primary, onClose, onSetQty, onCheckout,
+  open, lines, cartOptions, subtotalHt, taxTotal, grandTotal, totalQty, primary, onClose, onSetQty, onCheckout,
 }: CartProps) {
   const { tr, version } = useLocale();
   void version;
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down('sm'));
+
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 2 } }}>
-      <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', pb: 1 }}>
-        <Stack direction="row" spacing={1} alignItems="center">
-          <ShoppingCartCheckoutIcon sx={{ color: primary }} />
-          <Typography variant="h6" fontWeight={800}>{tr('Mon panier')}</Typography>
-        </Stack>
-        <IconButton onClick={onClose} size="small"><CloseIcon /></IconButton>
-      </DialogTitle>
-      <DialogContent dividers sx={{ px: 2 }}>
+    <Drawer
+      anchor={isPhone ? 'bottom' : 'right'}
+      open={open}
+      onClose={onClose}
+      PaperProps={{
+        sx: {
+          width: { xs: '100%', sm: 420 },
+          maxHeight: { xs: '88vh', sm: '100%' },
+          borderTopLeftRadius: { xs: 20, sm: 0 },
+          borderTopRightRadius: { xs: 20, sm: 0 },
+          display: 'flex',
+          flexDirection: 'column',
+        },
+      }}
+      slotProps={{ backdrop: { sx: { bgcolor: alpha(SHOP.ink, 0.45), backdropFilter: 'blur(2px)' } } }}
+    >
+      {isPhone && <Box sx={{ width: 40, height: 4, borderRadius: '10px', bgcolor: SHOP.line, mx: 'auto', mt: 1.25 }} />}
+      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2.5, pt: isPhone ? 1.25 : 2.5, pb: 1.5 }}>
+        <Typography sx={{ fontWeight: 800, fontSize: '1.15rem', color: SHOP.ink }}>
+          {tr('Mon panier')}
+          {totalQty > 0 && (
+            <Box component="span" sx={{ ml: 1, fontSize: '0.85rem', fontWeight: 600, color: SHOP.muted }}>
+              ({formatNumber(totalQty)})
+            </Box>
+          )}
+        </Typography>
+        <IconButton onClick={onClose} aria-label={tr('Fermer')}><CloseIcon /></IconButton>
+      </Stack>
+
+      <Box sx={{ flex: 1, overflowY: 'auto', px: 2.5 }}>
         {lines.length === 0 ? (
-          <Box sx={{ py: 4, textAlign: 'center' }}>
-            <Typography color="text.secondary">{tr('Votre panier est vide')}</Typography>
+          <Box sx={{ py: 7, textAlign: 'center' }}>
+            <Box sx={{ width: 72, height: 72, mx: 'auto', mb: 2, borderRadius: '50%', bgcolor: SHOP.ice, display: 'grid', placeItems: 'center' }}>
+              <ShoppingBagOutlinedIcon sx={{ fontSize: 32, color: SHOP.muted }} />
+            </Box>
+            <Typography sx={{ fontWeight: 700, color: SHOP.ink }}>{tr('Votre panier est vide')}</Typography>
+            <Typography sx={{ fontSize: '0.85rem', color: SHOP.muted, mt: 0.5 }}>{tr('Ajoutez des articles pour commander.')}</Typography>
           </Box>
         ) : (
-          <Stack spacing={1.5}>
-            {lines.map((l) => (
-              <Stack key={l.product.id} direction="row" spacing={1.5} alignItems="center">
-                <Avatar src={shopImageUrl(l.product.image)} variant="rounded" sx={{ width: 52, height: 52 }} />
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography variant="body2" fontWeight={700} noWrap>{l.product.name}</Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {l.product.sku || '—'} · {formatCurrency(unitPrice(l.product, l.qty))}
-                  </Typography>
-                </Box>
-                <Stack direction="row" alignItems="center">
-                  <IconButton size="small" onClick={() => onSetQty(l.product.id, l.qty - 1)}><RemoveIcon fontSize="small" /></IconButton>
-                  <Typography sx={{ minWidth: 24, textAlign: 'center', fontWeight: 700 }}>{formatNumber(l.qty)}</Typography>
-                  <IconButton size="small" onClick={() => onSetQty(l.product.id, l.qty + 1)}><AddIcon fontSize="small" /></IconButton>
+          <Stack divider={<Box sx={{ borderTop: '1px solid', borderColor: SHOP.line }} />}>
+            {lines.map((l) => {
+              const opts = formatItemOptions(cartOptions?.[l.product.id]);
+              const unit = unitPrice(l.product, l.qty);
+              return (
+                <Stack key={l.product.id} direction="row" spacing={1.5} sx={{ py: 1.75 }}>
+                  <Avatar
+                    src={shopImageUrl(l.product.image)}
+                    variant="rounded"
+                    sx={{ width: 64, height: 64, borderRadius: '10px', bgcolor: SHOP.ice, color: SHOP.muted }}
+                  >
+                    <ShoppingBagOutlinedIcon />
+                  </Avatar>
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Stack direction="row" spacing={1} justifyContent="space-between">
+                      <Typography sx={{ fontSize: '0.88rem', fontWeight: 700, color: SHOP.ink, lineHeight: 1.3 }} noWrap>
+                        {l.product.name}
+                      </Typography>
+                      <IconButton
+                        size="small"
+                        onClick={() => onSetQty(l.product.id, 0)}
+                        aria-label={tr('Retirer')}
+                        sx={{ mt: -0.5, mr: -0.75, color: SHOP.muted, '&:hover': { color: '#DC2626' } }}
+                      >
+                        <DeleteOutlineIcon sx={{ fontSize: 18 }} />
+                      </IconButton>
+                    </Stack>
+                    <Typography sx={{ fontSize: '0.75rem', color: SHOP.muted }} noWrap>
+                      {opts ? `${opts} · ` : ''}{formatCurrency(unit)}
+                    </Typography>
+                    <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mt: 0.75 }}>
+                      <Stack direction="row" alignItems="center" sx={{ border: '1px solid', borderColor: SHOP.line, borderRadius: 999, height: 32 }}>
+                        <IconButton size="small" onClick={() => onSetQty(l.product.id, l.qty - 1)} aria-label={tr('Moins')}>
+                          <RemoveIcon sx={{ fontSize: 15 }} />
+                        </IconButton>
+                        <Typography sx={{ minWidth: 22, textAlign: 'center', fontWeight: 700, fontSize: '0.85rem' }}>{formatQty(l.qty)}</Typography>
+                        <IconButton size="small" onClick={() => onSetQty(l.product.id, l.qty + 1)} aria-label={tr('Plus')}>
+                          <AddIcon sx={{ fontSize: 15 }} />
+                        </IconButton>
+                      </Stack>
+                      <Typography sx={{ fontWeight: 800, fontSize: '0.92rem', color: SHOP.ink }}>
+                        {formatCurrency(unit * l.qty)}
+                      </Typography>
+                    </Stack>
+                  </Box>
                 </Stack>
-                <Typography variant="body2" fontWeight={700} sx={{ minWidth: 72, textAlign: 'right' }}>
-                  {formatCurrency(unitPrice(l.product, l.qty) * l.qty)}
-                </Typography>
-                <IconButton size="small" color="error" onClick={() => onSetQty(l.product.id, 0)}>
-                  <DeleteOutlineIcon fontSize="small" />
-                </IconButton>
-              </Stack>
-            ))}
-            <Divider sx={{ my: 1 }} />
-            <Stack spacing={0.5}>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="body2" color="text.secondary">{tr('Articles')}</Typography><Typography variant="body2">{formatNumber(lines.length)}</Typography></Stack>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="body2" color="text.secondary">{tr('Quantité')}</Typography><Typography variant="body2">{formatNumber(totalQty)}</Typography></Stack>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="body2" color="text.secondary">{tr('HT')}</Typography><Typography variant="body2">{formatCurrency(subtotalHt)}</Typography></Stack>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="body2" color="text.secondary">{tr('TVA')}</Typography><Typography variant="body2">{formatCurrency(taxTotal)}</Typography></Stack>
-              <Stack direction="row" justifyContent="space-between" sx={{ pt: 0.5 }}>
-                <Typography fontWeight={800}>{tr('Total TTC')}</Typography>
-                <Typography fontWeight={800} sx={{ color: primary }}>{formatCurrency(grandTotal)}</Typography>
-              </Stack>
-            </Stack>
+              );
+            })}
           </Stack>
         )}
-      </DialogContent>
-      <DialogActions sx={{ px: 2, py: 2, gap: 1 }}>
-        <Button onClick={onClose} sx={{ flex: 1 }}>{tr('Continuer')}</Button>
-        <Button
-          variant="contained"
-          disabled={!lines.length}
-          onClick={onCheckout}
-          sx={{ flex: 1, bgcolor: primary, fontWeight: 700, boxShadow: 'none' }}
-        >
-          {tr('Commander')}
-        </Button>
-      </DialogActions>
-    </Dialog>
+      </Box>
+
+      {lines.length > 0 && (
+        <Box sx={{ px: 2.5, pt: 2, pb: 'calc(16px + env(safe-area-inset-bottom))', borderTop: '1px solid', borderColor: SHOP.line, bgcolor: SHOP.mist }}>
+          <Stack spacing={0.6} sx={{ mb: 2 }}>
+            {taxTotal > 0 && <Row label={tr('Sous-total HT')} value={formatCurrency(subtotalHt)} />}
+            {taxTotal > 0 && <Row label={tr('TVA')} value={formatCurrency(taxTotal)} />}
+            <Row label={tr('Total')} value={formatCurrency(grandTotal)} strong />
+          </Stack>
+          <Button
+            fullWidth
+            variant="contained"
+            disableElevation
+            onClick={onCheckout}
+            endIcon={<ArrowForwardIcon />}
+            sx={{ height: 50, borderRadius: 999, fontWeight: 800, textTransform: 'none', fontSize: '0.95rem', background: primary, boxShadow: 'none', '&:hover': { background: primary, boxShadow: 'none', filter: 'brightness(.93)' } }}
+          >
+            {tr('Commander')}
+          </Button>
+          <Button fullWidth onClick={onClose} sx={{ mt: 0.75, textTransform: 'none', fontWeight: 700, color: SHOP.muted }}>
+            {tr('Continuer mes achats')}
+          </Button>
+        </Box>
+      )}
+    </Drawer>
   );
 }
 
@@ -123,81 +204,240 @@ interface CheckoutProps {
   onSubmit: () => void;
 }
 
+function ChoiceCard({
+  selected, onClick, icon, title, hint, primary,
+}: { selected: boolean; onClick: () => void; icon?: React.ReactNode; title: string; hint?: string; primary: string }) {
+  return (
+    <ButtonBase
+      onClick={onClick}
+      sx={{
+        flex: 1,
+        minWidth: 0,
+        justifyContent: 'flex-start',
+        textAlign: 'left',
+        gap: 1.25,
+        px: 1.5,
+        py: 1.25,
+        borderRadius: '12px',
+        border: '1.5px solid',
+        borderColor: selected ? primary : SHOP.line,
+        bgcolor: selected ? safeAlpha(primary, 0.06) : '#fff',
+        transition: 'border-color .2s, background-color .2s',
+        '&:hover': { borderColor: selected ? primary : alpha(SHOP.ink, 0.3) },
+      }}
+    >
+      {icon && <Box sx={{ color: selected ? primary : SHOP.muted, display: 'flex' }}>{icon}</Box>}
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography sx={{ fontSize: '0.86rem', fontWeight: 700, color: SHOP.ink, lineHeight: 1.3 }}>{title}</Typography>
+        {hint && <Typography noWrap sx={{ fontSize: '0.72rem', color: SHOP.muted }}>{hint}</Typography>}
+      </Box>
+      <Box
+        sx={{
+          width: 18, height: 18, borderRadius: '50%', flexShrink: 0,
+          border: '2px solid', borderColor: selected ? primary : SHOP.line,
+          bgcolor: selected ? primary : 'transparent', display: 'grid', placeItems: 'center',
+        }}
+      >
+        {selected && <CheckIcon sx={{ fontSize: 12, color: '#fff' }} />}
+      </Box>
+    </ButtonBase>
+  );
+}
+
+function SectionTitle({ n, children }: { n: number; children: React.ReactNode }) {
+  return (
+    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.25 }}>
+      <Box sx={{ width: 22, height: 22, borderRadius: '50%', bgcolor: SHOP.ink, color: '#fff', fontSize: '0.72rem', fontWeight: 800, display: 'grid', placeItems: 'center' }}>
+        {n}
+      </Box>
+      <Typography sx={{ fontWeight: 800, fontSize: '0.92rem', color: SHOP.ink }}>{children}</Typography>
+    </Stack>
+  );
+}
+
 export function ShopCheckoutDialog({
   open, shop, form, grandTotal, submitting, submitError, onClose, onChange, onSubmit,
 }: CheckoutProps) {
   const { tr, version } = useLocale();
   void version;
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down('sm'));
   const primary = shopPrimary(shop.primary_color);
   const paymentOptions = availablePaymentMethods(shop);
+  const payNumber = form.payment_method === 'wave'
+    ? shop.wave_number
+    : form.payment_method === 'orange_money' ? shop.orange_money_number : null;
+  const [copied, setCopied] = useState(false);
+
+  const fieldSx = { '& .MuiOutlinedInput-root': { borderRadius: '12px', bgcolor: '#fff' } };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 2 } }}>
-      <DialogTitle fontWeight={800}>{tr('Finaliser la commande')}</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ mt: 0.5 }}>
-          {submitError && <Alert severity="error" sx={{ borderRadius: 2 }}>{submitError}</Alert>}
+    <Dialog
+      open={open}
+      onClose={submitting ? undefined : onClose}
+      fullScreen={isPhone}
+      maxWidth="sm"
+      fullWidth
+      TransitionComponent={isPhone ? SlideUp : undefined}
+      PaperProps={{ sx: { borderRadius: isPhone ? 0 : '18px', bgcolor: SHOP.mist } }}
+    >
+      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2.5, py: 1.75, bgcolor: '#fff', borderBottom: '1px solid', borderColor: SHOP.line }}>
+        <Typography sx={{ fontWeight: 800, fontSize: '1.1rem', color: SHOP.ink }}>{tr('Finaliser la commande')}</Typography>
+        <IconButton onClick={onClose} disabled={submitting} aria-label={tr('Fermer')}><CloseIcon /></IconButton>
+      </Stack>
+      <DialogContent sx={{ px: 2.5, py: 2.5 }}>
+        <Stack spacing={3}>
+          {submitError && <Alert severity="error" sx={{ borderRadius: '12px' }}>{submitError}</Alert>}
 
-          <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, bgcolor: alpha(primary, 0.04) }}>
-            <Typography variant="caption" color="text.secondary">{tr('Total à payer')}</Typography>
-            <Typography variant="h5" fontWeight={800} sx={{ color: primary }}>{formatCurrency(grandTotal)}</Typography>
-          </Paper>
+          <Box>
+            <SectionTitle n={1}>{tr('Vos coordonnées')}</SectionTitle>
+            <Stack spacing={1.5}>
+              <TextField
+                label={tr('Nom complet')}
+                value={form.customer_name}
+                required
+                fullWidth
+                autoComplete="name"
+                sx={fieldSx}
+                onChange={(e) => onChange({ ...form, customer_name: e.target.value })}
+              />
+              <TextField
+                label={tr('Téléphone')}
+                value={form.customer_phone}
+                required
+                fullWidth
+                type="tel"
+                autoComplete="tel"
+                inputProps={{ inputMode: 'tel' }}
+                sx={fieldSx}
+                onChange={(e) => onChange({ ...form, customer_phone: e.target.value })}
+              />
+            </Stack>
+          </Box>
 
-          <TextField label={tr('Nom ou société')} value={form.customer_name} required fullWidth
-            onChange={(e) => onChange({ ...form, customer_name: e.target.value })} />
-          <TextField label={tr('Téléphone')} value={form.customer_phone} required fullWidth
-            onChange={(e) => onChange({ ...form, customer_phone: e.target.value })} />
-          <TextField label={tr('Ville')} value={form.city} fullWidth
-            onChange={(e) => onChange({ ...form, city: e.target.value })} />
-          <TextField select label={tr('Mode de livraison')} value={form.delivery_method} fullWidth
-            onChange={(e) => onChange({ ...form, delivery_method: e.target.value as 'delivery' | 'pickup' })}>
-            <MenuItem value="delivery">{tr('Livraison à domicile')}</MenuItem>
-            <MenuItem value="pickup">{tr('Retrait en boutique')}</MenuItem>
-          </TextField>
-          {form.delivery_method === 'delivery' && (
-            <TextField label={tr('Adresse de livraison')} value={form.customer_address} required fullWidth multiline rows={2}
-              onChange={(e) => onChange({ ...form, customer_address: e.target.value })} />
-          )}
-          <TextField select label={tr('Mode de paiement')} value={form.payment_method} fullWidth
-            onChange={(e) => onChange({ ...form, payment_method: e.target.value as ShopPaymentChoice })}>
-            {paymentOptions.map((opt) => (
-              <MenuItem key={opt.value} value={opt.value}>
-                {tr(opt.label)}{opt.hint && opt.value !== 'cod' ? ` — ${opt.hint}` : ''}
-              </MenuItem>
-            ))}
-          </TextField>
-          {form.payment_method === 'wave' && shop.wave_number && (
-            <Alert severity="info" sx={{ borderRadius: 2 }}>
-              {tr('Envoyez')} <strong>{formatCurrency(grandTotal)}</strong> {tr('au Wave')} <strong>{shop.wave_number}</strong>
-            </Alert>
-          )}
-          {form.payment_method === 'orange_money' && shop.orange_money_number && (
-            <Alert severity="info" sx={{ borderRadius: 2 }}>
-              {tr('Envoyez')} <strong>{formatCurrency(grandTotal)}</strong> {tr("à l'Orange Money")} <strong>{shop.orange_money_number}</strong>
-            </Alert>
-          )}
-          {form.payment_method !== 'cod' && (
-            <TextField
-              label={tr('Référence de transaction')}
-              value={form.payment_reference}
-              fullWidth
-              required={shop.payment_timing === 'before_delivery'}
-              helperText={tr('Numéro reçu après votre paiement mobile')}
-              onChange={(e) => onChange({ ...form, payment_reference: e.target.value })}
-            />
-          )}
-          <TextField label={tr('Instructions (optionnel)')} value={form.notes} fullWidth multiline rows={2}
+          <Box>
+            <SectionTitle n={2}>{tr('Livraison')}</SectionTitle>
+            <Stack direction="row" spacing={1}>
+              <ChoiceCard
+                primary={primary}
+                selected={form.delivery_method === 'delivery'}
+                onClick={() => onChange({ ...form, delivery_method: 'delivery' })}
+                icon={<LocalShippingOutlinedIcon />}
+                title={tr('Livraison')}
+                hint={tr('À votre adresse')}
+              />
+              <ChoiceCard
+                primary={primary}
+                selected={form.delivery_method === 'pickup'}
+                onClick={() => onChange({ ...form, delivery_method: 'pickup' })}
+                icon={<StorefrontOutlinedIcon />}
+                title={tr('Retrait')}
+                hint={tr('En boutique')}
+              />
+            </Stack>
+            {form.delivery_method === 'delivery' && (
+              <Stack spacing={1.5} sx={{ mt: 1.5 }}>
+                <TextField
+                  label={tr('Ville / commune')}
+                  value={form.city}
+                  fullWidth
+                  autoComplete="address-level2"
+                  sx={fieldSx}
+                  onChange={(e) => onChange({ ...form, city: e.target.value })}
+                />
+                <TextField
+                  label={tr('Adresse de livraison')}
+                  value={form.customer_address}
+                  required
+                  fullWidth
+                  multiline
+                  minRows={2}
+                  autoComplete="street-address"
+                  placeholder={tr('Quartier, rue, repère…')}
+                  sx={fieldSx}
+                  onChange={(e) => onChange({ ...form, customer_address: e.target.value })}
+                />
+              </Stack>
+            )}
+          </Box>
+
+          <Box>
+            <SectionTitle n={3}>{tr('Paiement')}</SectionTitle>
+            <Stack spacing={1}>
+              {paymentOptions.map((opt) => (
+                <ChoiceCard
+                  key={opt.value}
+                  primary={primary}
+                  selected={form.payment_method === opt.value}
+                  onClick={() => onChange({ ...form, payment_method: opt.value })}
+                  title={tr(opt.label)}
+                  hint={opt.value === 'cod' ? tr(opt.hint || '') : undefined}
+                />
+              ))}
+            </Stack>
+            {payNumber && (
+              <Box sx={{ mt: 1.5, p: 1.75, borderRadius: '12px', bgcolor: '#fff', border: '1px dashed', borderColor: safeAlpha(primary, 0.4) }}>
+                <Typography sx={{ fontSize: '0.82rem', color: SHOP.muted }}>
+                  {tr('Envoyez')} <strong style={{ color: SHOP.ink }}>{formatCurrency(grandTotal)}</strong> {tr('au numéro')}
+                </Typography>
+                <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 0.5 }}>
+                  <Typography sx={{ fontWeight: 800, fontSize: '1.15rem', letterSpacing: '0.04em', color: SHOP.ink }}>{payNumber}</Typography>
+                  <IconButton
+                    size="small"
+                    aria-label={tr('Copier')}
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(payNumber).then(() => {
+                        setCopied(true);
+                        window.setTimeout(() => setCopied(false), 1500);
+                      });
+                    }}
+                  >
+                    {copied ? <CheckIcon sx={{ fontSize: 17, color: '#16A34A' }} /> : <ContentCopyIcon sx={{ fontSize: 16 }} />}
+                  </IconButton>
+                </Stack>
+                <TextField
+                  label={tr('Référence de transaction')}
+                  value={form.payment_reference}
+                  fullWidth
+                  size="small"
+                  required={shop.payment_timing === 'before_delivery'}
+                  helperText={tr('Numéro reçu par SMS après le paiement')}
+                  sx={{ ...fieldSx, mt: 1.5 }}
+                  onChange={(e) => onChange({ ...form, payment_reference: e.target.value })}
+                />
+              </Box>
+            )}
+          </Box>
+
+          <TextField
+            label={tr('Instructions (optionnel)')}
+            value={form.notes}
+            fullWidth
+            multiline
+            minRows={2}
+            sx={fieldSx}
             placeholder={tr("Ex. Livraison le matin, appeler avant d'arriver…")}
-            onChange={(e) => onChange({ ...form, notes: e.target.value })} />
+            onChange={(e) => onChange({ ...form, notes: e.target.value })}
+          />
         </Stack>
       </DialogContent>
-      <DialogActions sx={{ px: 3, pb: 2 }}>
-        <Button onClick={onClose}>{tr('Annuler')}</Button>
-        <Button variant="contained" disabled={submitting} onClick={onSubmit}
-          sx={{ bgcolor: primary, fontWeight: 700, minWidth: 160, boxShadow: 'none' }}>
-          {submitting ? tr('Envoi...') : tr('Confirmer')}
-        </Button>
-      </DialogActions>
+      <Box sx={{ px: 2.5, py: 2, pb: 'calc(16px + env(safe-area-inset-bottom))', bgcolor: '#fff', borderTop: '1px solid', borderColor: SHOP.line }}>
+        <Stack direction="row" alignItems="center" spacing={2}>
+          <Box sx={{ flex: 1 }}>
+            <Typography sx={{ fontSize: '0.75rem', color: SHOP.muted }}>{tr('Total à payer')}</Typography>
+            <Typography sx={{ fontWeight: 800, fontSize: '1.2rem', color: SHOP.ink }}>{formatCurrency(grandTotal)}</Typography>
+          </Box>
+          <Button
+            variant="contained"
+            disableElevation
+            disabled={submitting}
+            onClick={onSubmit}
+            sx={{ height: 50, minWidth: 180, borderRadius: 999, fontWeight: 800, textTransform: 'none', fontSize: '0.95rem', background: primary, boxShadow: 'none', '&:hover': { background: primary, boxShadow: 'none', filter: 'brightness(.93)' } }}
+          >
+            {submitting ? <CircularProgress size={22} sx={{ color: '#fff' }} /> : tr('Confirmer la commande')}
+          </Button>
+        </Stack>
+      </Box>
     </Dialog>
   );
 }
@@ -213,35 +453,48 @@ export function ShopOrderSuccessDialog({ order, primary, onClose, onTrack }: Suc
   const { tr, version } = useLocale();
   void version;
   return (
-    <Dialog open={!!order} onClose={onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 2 } }}>
-      <DialogContent sx={{ textAlign: 'center', py: 4, px: 3 }}>
-        <Box sx={{ width: 72, height: 72, borderRadius: '50%', bgcolor: alpha('#2E7D32', 0.1), mx: 'auto', mb: 2, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <CheckCircleOutlineIcon sx={{ fontSize: 40, color: 'success.main' }} />
+    <Dialog open={!!order} onClose={onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '18px' } }}>
+      <DialogContent sx={{ textAlign: 'center', pt: 4.5, pb: 3, px: 3 }}>
+        <Box
+          sx={{
+            width: 76, height: 76, borderRadius: '50%', bgcolor: '#16A34A', mx: 'auto', mb: 2.5,
+            display: 'grid', placeItems: 'center', boxShadow: `0 0 0 10px ${alpha('#16A34A', 0.12)}`,
+            animation: `${scaleIn} .55s ${SHOP_EASE}`,
+          }}
+        >
+          <CheckIcon sx={{ fontSize: 40, color: '#fff' }} />
         </Box>
-        <Typography variant="h5" fontWeight={800} gutterBottom>{tr('Commande confirmée')}</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          {tr('Merci ! Votre commande a été transmise au vendeur. Conservez votre numéro de suivi.')}
+        <Typography sx={{ fontWeight: 800, fontSize: '1.35rem', color: SHOP.ink }}>{tr('Commande envoyée !')}</Typography>
+        <Typography sx={{ fontSize: '0.88rem', color: SHOP.muted, mt: 0.75, mb: 2.5 }}>
+          {tr('Le vendeur a reçu votre commande et vous contactera rapidement.')}
         </Typography>
         {order && (
-          <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, bgcolor: '#FAFBFC' }}>
-            <Typography variant="overline" color="text.secondary">{tr('Numéro de commande')}</Typography>
-            <Typography variant="h6" fontWeight={800} sx={{ color: primary }}>{order.reference}</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+          <Box sx={{ p: 2, borderRadius: '14px', bgcolor: SHOP.mist, border: '1px solid', borderColor: SHOP.line }}>
+            <Typography sx={{ fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: SHOP.muted }}>
+              {tr('Numéro de commande')}
+            </Typography>
+            <Typography sx={{ fontWeight: 800, fontSize: '1.25rem', color: primary, mt: 0.25 }}>{order.reference}</Typography>
+            <Typography sx={{ fontSize: '0.85rem', color: SHOP.muted, mt: 0.25 }}>
               {tr('Total')} : {formatCurrency(order.total)}
             </Typography>
-          </Paper>
+          </Box>
         )}
-      </DialogContent>
-      <DialogActions sx={{ justifyContent: 'center', pb: 3, gap: 1 }}>
-        {order && (
-          <Button variant="outlined" onClick={() => { onTrack(order.reference); onClose(); }}>
-            {tr('Suivre ma commande')}
+        <Stack spacing={1} sx={{ mt: 2.5 }}>
+          <Button
+            variant="contained"
+            disableElevation
+            onClick={onClose}
+            sx={{ height: 46, borderRadius: 999, fontWeight: 800, textTransform: 'none', background: primary, boxShadow: 'none', '&:hover': { background: primary, boxShadow: 'none', filter: 'brightness(.93)' } }}
+          >
+            {tr('Continuer mes achats')}
           </Button>
-        )}
-        <Button variant="contained" sx={{ bgcolor: primary, fontWeight: 700, boxShadow: 'none' }} onClick={onClose}>
-          {tr('Continuer mes achats')}
-        </Button>
-      </DialogActions>
+          {order && (
+            <Button onClick={() => { onTrack(order.reference); onClose(); }} sx={{ textTransform: 'none', fontWeight: 700, color: SHOP.ink }}>
+              {tr('Suivre ma commande')}
+            </Button>
+          )}
+        </Stack>
+      </DialogContent>
     </Dialog>
   );
 }
@@ -254,30 +507,37 @@ interface StickyBarProps {
   onOpenCart: () => void;
 }
 
+/** Barre panier mobile — glisse depuis le bas dès le premier article. */
 export function ShopMobileCartBar({ visible, cartCount, grandTotal, primary, onOpenCart }: StickyBarProps) {
   const { tr, version } = useLocale();
   void version;
-  if (!visible) return null;
   return (
-    <Paper
-      elevation={8}
-      sx={{
-        display: { xs: 'flex', md: 'none' },
-        position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 1200,
-        p: 1.5, alignItems: 'center', gap: 2, borderRadius: 0,
-      }}
-    >
-      <Box sx={{ flex: 1 }}>
-        <Typography variant="caption" color="text.secondary">{tr(`${cartCount} article(s)`)}</Typography>
-        <Typography variant="subtitle1" fontWeight={800} sx={{ color: primary }}>
-          {formatCurrency(grandTotal)}
-        </Typography>
+    <Slide direction="up" in={visible} mountOnEnter unmountOnExit>
+      <Box
+        sx={{
+          display: { xs: 'block', md: 'none' },
+          position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 1200,
+          px: 1.5, pt: 1, pb: 'calc(10px + env(safe-area-inset-bottom))',
+          background: `linear-gradient(180deg, ${alpha(SHOP.page, 0)} 0%, ${SHOP.page} 35%)`,
+        }}
+      >
+        <ButtonBase
+          onClick={onOpenCart}
+          sx={{
+            width: '100%', height: 54, borderRadius: 999, bgcolor: primary, color: '#fff', px: 2.25,
+            justifyContent: 'space-between', boxShadow: `0 10px 28px ${safeAlpha(primary, 0.4)}`,
+          }}
+        >
+          <Stack direction="row" spacing={1.25} alignItems="center">
+            <Box sx={{ minWidth: 26, height: 26, px: 0.75, borderRadius: 999, bgcolor: alpha('#fff', 0.22), display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: '0.8rem' }}>
+              {cartCount}
+            </Box>
+            <Typography sx={{ fontWeight: 800, fontSize: '0.92rem' }}>{tr('Voir le panier')}</Typography>
+          </Stack>
+          <Typography sx={{ fontWeight: 800, fontSize: '0.95rem' }}>{formatCurrency(grandTotal)}</Typography>
+        </ButtonBase>
       </Box>
-      <Button variant="contained" onClick={onOpenCart}
-        sx={{ bgcolor: primary, fontWeight: 700, px: 3, boxShadow: 'none' }}>
-        {tr('Voir le panier')}
-      </Button>
-    </Paper>
+    </Slide>
   );
 }
 
@@ -289,56 +549,39 @@ interface FabProps {
   onOpenCart: () => void;
 }
 
-/** Bouton panier flottant — visible dès qu'il y a des articles */
+/** Bouton panier flottant — ordinateur uniquement (le mobile a sa barre). */
 export function ShopFloatingCartFab({ visible, cartCount, grandTotal, primary, onOpenCart }: FabProps) {
   const { tr, version } = useLocale();
   void version;
   return (
     <Zoom in={visible}>
-      <Box
+      <Fab
+        variant="extended"
+        aria-label={tr('Ouvrir le panier')}
+        onClick={onOpenCart}
         sx={{
+          display: { xs: 'none', md: 'inline-flex' },
           position: 'fixed',
-          bottom: { xs: 76, md: 24 },
-          right: { xs: 16, md: 24 },
+          bottom: 28,
+          right: 28,
           zIndex: 1300,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'flex-end',
-          gap: 1,
+          height: 54,
+          px: 2.5,
+          gap: 1.25,
+          borderRadius: 999,
+          textTransform: 'none',
+          fontWeight: 800,
+          bgcolor: primary,
+          color: '#fff',
+          boxShadow: `0 12px 32px ${safeAlpha(primary, 0.42)}`,
+          '&:hover': { bgcolor: primary, filter: 'brightness(0.93)' },
         }}
       >
-        <Paper
-          elevation={4}
-          onClick={onOpenCart}
-          sx={{
-            display: { xs: 'none', sm: 'block' },
-            px: 1.5, py: 0.75, borderRadius: 2, cursor: 'pointer',
-            bgcolor: '#fff', border: '1px solid', borderColor: 'divider',
-            '&:hover': { boxShadow: 6 },
-          }}
-        >
-          <Typography variant="caption" color="text.secondary" display="block" lineHeight={1.2}>
-            {tr(`${cartCount} article(s)`)}
-          </Typography>
-          <Typography variant="body2" fontWeight={800} sx={{ color: primary }}>
-            {formatCurrency(grandTotal)}
-          </Typography>
-        </Paper>
-        <Fab
-          color="primary"
-          aria-label={tr('Ouvrir le panier')}
-          onClick={onOpenCart}
-          sx={{
-            bgcolor: primary,
-            boxShadow: '0 4px 20px rgba(0,0,0,0.25)',
-            '&:hover': { bgcolor: primary, filter: 'brightness(0.92)' },
-          }}
-        >
-          <Badge badgeContent={cartCount} color="error" max={99}>
-            <ShoppingCartCheckoutIcon />
-          </Badge>
-        </Fab>
-      </Box>
+        <Badge badgeContent={cartCount} max={99} sx={{ '& .MuiBadge-badge': { bgcolor: '#fff', color: primary, fontWeight: 800 } }}>
+          <ShoppingBagOutlinedIcon />
+        </Badge>
+        <Box component="span" sx={{ ml: 0.5 }}>{formatCurrency(grandTotal)}</Box>
+      </Fab>
     </Zoom>
   );
 }

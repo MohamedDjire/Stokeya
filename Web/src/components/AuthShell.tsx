@@ -163,7 +163,7 @@ export function AuthBrandPanel({
           {tr('Support & contact')}
         </Typography>
         <Link
-          href="mailto:inventratechnologies@gmail.com"
+          href="mailto:stokeyatechnologies@gmail.com"
           underline="hover"
           sx={{
             display: 'inline-flex',
@@ -176,7 +176,7 @@ export function AuthBrandPanel({
           }}
         >
           <EmailOutlinedIcon sx={{ fontSize: 18, color: '#5EEAD4' }} />
-          inventratechnologies@gmail.com
+          stokeyatechnologies@gmail.com
         </Link>
         <Typography sx={{ mt: 1, fontSize: 12, color: 'rgba(248,250,252,0.45)', fontFamily: '"Outfit", sans-serif' }}>
           {tr('Stokeya Technologies · Afrique de l’Ouest')}

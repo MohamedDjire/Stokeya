@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -8,6 +7,7 @@ import {
   CardContent,
   Checkbox,
   Chip,
+  CircularProgress,
   FormControlLabel,
   LinearProgress,
   MenuItem,
@@ -31,7 +31,6 @@ import {
   fetchPlans,
   fetchSubscription,
   updateSubscriptionSettings,
-  type Plan,
   type Subscription,
   type UsageItem,
 } from '../api/subscription';
@@ -44,6 +43,10 @@ import {
 import { getApiErrorMessage } from '../api/client';
 import { formatCurrency, formatDate } from '../utils/format';
 import { useLocale } from '../locale/useLocale';
+import { fetchPaymentMethods } from '../api/payments';
+import { launchSubscriptionPayment } from '../utils/launchSubscriptionPayment';
+import { getCachedCountry, warmCountryCache } from '../utils/detectCountry';
+import { useAppSelector } from '../store/hooks';
 
 function usageBar(label: string, item?: UsageItem) {
   if (!item) return null;
@@ -62,56 +65,95 @@ function usageBar(label: string, item?: UsageItem) {
 }
 
 export default function SubscriptionPage() {
-  const navigate = useNavigate();
   const { tr, version } = useLocale();
   void version;
+  const accountPhone = useAppSelector((state) => state.auth.user?.phone || '');
 
   const [subscription, setSubscription] = useState<Subscription | null>(null);
-  const [plans, setPlans] = useState<Plan[]>([]);
+  const [plans, setPlans] = useState<Awaited<ReturnType<typeof fetchPlans>>>([]);
   const [payments, setPayments] = useState<SubscriptionPaymentRow[]>([]);
   const [renewMonths, setRenewMonths] = useState(1);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [openingPay, setOpeningPay] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [paymentsLoading, setPaymentsLoading] = useState(true);
 
   const load = async () => {
+    setLoading(true);
+    setPaymentsLoading(true);
+    setError(null);
     try {
-      const [sub, planList, history] = await Promise.all([
+      // Affiche d’abord l’abonnement (rapide), l’historique ensuite.
+      const [sub, planList] = await Promise.all([
         fetchSubscription(),
         fetchPlans(),
-        fetchSubscriptionPaymentHistory().catch(() => []),
       ]);
       setSubscription(sub);
       setPlans(planList);
-      setPayments(history);
       const opts = sub.plan?.renewal_options;
       if (opts?.length) setRenewMonths(opts[0].months);
+      setLoading(false);
+
+      const history = await fetchSubscriptionPaymentHistory().catch(() => []);
+      setPayments(history);
     } catch (err) {
       setError(getApiErrorMessage(err));
+      setLoading(false);
+    } finally {
+      setPaymentsLoading(false);
     }
   };
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    warmCountryCache();
+    // Précharge pays + tarifs côté API pendant la lecture de la page.
+    void fetchPaymentMethods(getCachedCountry() || undefined).catch(() => undefined);
+    void load();
+  }, []);
 
   const renewOptions = subscription?.plan?.renewal_options || [];
   const selectedRenew = renewOptions.find((o) => o.months === renewMonths) || renewOptions[0];
   const statusKey = subscription?.display_status || (subscription?.is_valid ? 'active' : 'expired');
   const statusLabel = tr(DISPLAY_STATUS_LABELS[statusKey] || statusKey);
 
-  const startRenew = (planCode?: string, months?: number) => {
+  useEffect(() => {
+    const stopOpening = () => setOpeningPay(false);
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) stopOpening();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') stopOpening();
+    };
+    window.addEventListener('pageshow', onPageShow);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', stopOpening);
+    return () => {
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', stopOpening);
+    };
+  }, []);
+
+  const startRenew = async (planCode?: string, months?: number) => {
     const code = planCode || subscription?.plan_code;
     if (!code) return;
     const m = months ?? renewMonths;
-    const cycle = m >= 12 ? 'annual' : 'monthly';
-    const provider = subscription?.preferred_payment_method || 'wave';
-    const allowed = ['wave', 'orange_money'];
-    const q = new URLSearchParams({
-      plan: code,
-      cycle,
-      months: String(m),
-      provider: allowed.includes(provider) ? provider : 'wave',
-    });
-    navigate(`/payment/subscription?${q.toString()}`);
+    setOpeningPay(true);
+    setError(null);
+    try {
+      await launchSubscriptionPayment({
+        planCode: code,
+        months: m,
+        phone: accountPhone,
+      });
+      // Si l’utilisateur revient sans quitter vraiment la page.
+      setOpeningPay(false);
+    } catch (err) {
+      setError(getApiErrorMessage(err, tr('Impossible d’ouvrir la page de paiement.')));
+      setOpeningPay(false);
+    }
   };
 
   const activateFree = async (code: string) => {
@@ -151,10 +193,35 @@ export default function SubscriptionPage() {
     }
   };
 
+  if (loading && !subscription) {
+    return (
+      <Box>
+        <PageHeader title={tr('Mon abonnement')} subtitle={tr('Pack actuel et renouvellement')} />
+        <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
+          <CircularProgress />
+        </Box>
+      </Box>
+    );
+  }
+
   return (
     <Box>
       <PageHeader title={tr('Mon abonnement')} subtitle={tr('Pack actuel et renouvellement')} />
 
+      {openingPay && (
+        <Alert
+          severity="info"
+          icon={<CircularProgress size={18} />}
+          sx={{ mb: 2 }}
+          action={(
+            <Button color="inherit" size="small" onClick={() => setOpeningPay(false)}>
+              {tr('Annuler')}
+            </Button>
+          )}
+        >
+          {tr('Ouverture de la page de paiement…')}
+        </Alert>
+      )}
       {message && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setMessage(null)}>{message}</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{error}</Alert>}
 
@@ -209,11 +276,12 @@ export default function SubscriptionPage() {
                 <Button
                   variant="contained"
                   size="large"
-                  disabled={Number(subscription.plan.price) <= 0}
-                  onClick={() => startRenew(subscription.plan_code, renewMonths)}
+                  disabled={openingPay || Number(subscription.plan.price) <= 0}
+                  onClick={() => void startRenew(subscription.plan_code, renewMonths)}
                 >
-                  {tr('Renouveler')}
-                  {selectedRenew ? ` — ${formatCurrency(selectedRenew.amount)}` : ''}
+                  {openingPay
+                    ? tr('Ouverture…')
+                    : `${tr('Renouveler')}${selectedRenew ? ` — ${formatCurrency(selectedRenew.amount)}` : ''}`}
                 </Button>
               </Stack>
             </Stack>
@@ -247,11 +315,11 @@ export default function SubscriptionPage() {
           plans={plans}
           currentCode={subscription?.plan_code}
           recommendedCode="business"
-          loading={saving}
+          loading={saving || openingPay}
           tr={tr}
-          onSelect={(plan) => {
+          onSelect={(plan, months) => {
             if (Number(plan.price) <= 0) void activateFree(plan.code);
-            else startRenew(plan.code, 1);
+            else void startRenew(plan.code, months >= 12 ? 12 : 1);
           }}
           ctaLabel={(_plan, { current, free }) => (
             current ? tr('Renouveler') : free ? tr('Activer') : tr("S'abonner")
@@ -309,7 +377,11 @@ export default function SubscriptionPage() {
           <Typography variant="subtitle1" fontWeight={600} gutterBottom>
             {tr('Paiements')}
           </Typography>
-          {payments.length === 0 ? (
+          {paymentsLoading ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}>
+              <CircularProgress size={28} />
+            </Box>
+          ) : payments.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
               {tr('Aucun paiement pour le moment.')}
             </Typography>

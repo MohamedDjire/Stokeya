@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -27,14 +27,18 @@ import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import PageHeader from '../components/PageHeader';
-import WebcamBarcodeScanner from '../components/WebcamBarcodeScanner';
 import { fetchProducts, type Product } from '../api/auth';
+
+const WebcamBarcodeScanner = lazy(() => import('../components/WebcamBarcodeScanner'));
+
+const PRODUCTS_CACHE_KEY = 'stokeya_pos_products_v1';
+const PRODUCTS_CACHE_MS = 5 * 60 * 1000;
 import { fetchProductByBarcode } from '../api/batches';
 import { fetchBranches, checkoutSale, fetchSaleReceipt, syncOfflineSales } from '../api/sales';
 import { fetchCustomers, type Customer } from '../api/customers';
 import { fetchSubscription } from '../api/subscription';
 import { getApiErrorMessage } from '../api/client';
-import { API_BASE_URL } from '../config/api';
+import { assertWritable } from '../subscription/lock';
 import {
   enqueueOfflineSale,
   getOfflineQueue,
@@ -43,6 +47,7 @@ import {
   clearOfflineQueue,
 } from '../offline/queue';
 import { formatCurrency, formatNumber } from '../utils/format';
+import { mediaUrl } from '../utils/media';
 import { unitPriceForQty } from '../utils/pricing';
 import { FEATURE_CUSTOMER_CREDIT, hasPlanFeature } from '../utils/planFeatures';
 import { STOCK_STATUS_COLORS, STOCK_STATUS_HEX, STOCK_STATUS_LABELS, resolveStockStatus, type StockStatus } from '../utils/stock';
@@ -73,9 +78,7 @@ function formatSyncDetail(detail: unknown): string {
 }
 
 function productImageUrl(image: string | null | undefined): string | undefined {
-  if (!image) return undefined;
-  if (image.startsWith('http')) return image;
-  return `${API_BASE_URL.replace(/\/api\/v1\/?$/, '')}${image.startsWith('/') ? '' : '/'}${image}`;
+  return mediaUrl(image);
 }
 
 /** Impression auto via iframe (évite les bloqueurs de pop-up). */
@@ -136,6 +139,7 @@ export default function POSPage() {
   const navigate = useNavigate();
   const user = useAppSelector((s) => s.auth.user);
   const searchRef = useRef<HTMLInputElement>(null);
+  const cartScrollRef = useRef<HTMLDivElement>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -166,6 +170,13 @@ export default function POSPage() {
   const focusSearch = useCallback(() => {
     window.setTimeout(() => searchRef.current?.focus(), 50);
   }, []);
+
+  // Garde les lignes produits visibles ; boutique / client / paiement restent au-dessus au scroll.
+  useEffect(() => {
+    const el = cartScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [cart]);
 
   const refreshPending = useCallback(() => {
     setPendingOffline(getOfflineQueue().length);
@@ -235,22 +246,52 @@ export default function POSPage() {
   };
 
   useEffect(() => {
-    fetchProducts()
-      .then((data) => setProducts(Array.isArray(data) ? data : []))
-      .catch(() => setProducts([]));
-    fetchBranches().then((b) => {
-      setBranches(b);
-      if (lockedBranch && b.some((x) => x.id === lockedBranch)) {
-        setBranch(lockedBranch);
-      } else if (b[0]) {
-        setBranch(b[0].id);
+    let cancelled = false;
+
+    // Affiche immédiatement le cache local pour un démarrage plus rapide.
+    try {
+      const raw = sessionStorage.getItem(PRODUCTS_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { at: number; products: Product[] };
+        if (parsed?.products?.length && Date.now() - parsed.at < PRODUCTS_CACHE_MS) {
+          setProducts(parsed.products);
+        }
       }
-    }).catch(() => undefined);
-    fetchCustomers().then(setCustomers).catch(() => undefined);
-    fetchSubscription()
-      .then((s) => setCanCredit(hasPlanFeature(s.features, FEATURE_CUSTOMER_CREDIT)))
-      .catch(() => setCanCredit(false));
-    focusSearch();
+    } catch {
+      /* ignore */
+    }
+
+    void Promise.all([
+      fetchProducts()
+        .then((data) => {
+          const list = Array.isArray(data) ? data : [];
+          if (!cancelled) setProducts(list);
+          try {
+            sessionStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify({ at: Date.now(), products: list }));
+          } catch {
+            /* ignore */
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setProducts((prev) => prev);
+        }),
+      fetchBranches()
+        .then((b) => {
+          if (cancelled) return;
+          setBranches(b);
+          if (lockedBranch && b.some((x) => x.id === lockedBranch)) {
+            setBranch(lockedBranch);
+          } else if (b[0]) {
+            setBranch(b[0].id);
+          }
+        })
+        .catch(() => undefined),
+      fetchCustomers().then((c) => { if (!cancelled) setCustomers(c); }).catch(() => undefined),
+      fetchSubscription()
+        .then((s) => { if (!cancelled) setCanCredit(hasPlanFeature(s.features, FEATURE_CUSTOMER_CREDIT)); })
+        .catch(() => { if (!cancelled) setCanCredit(false); }),
+    ]);
+
     refreshPending();
 
     const onOnline = () => { setOnline(true); void flushOffline(); };
@@ -259,10 +300,11 @@ export default function POSPage() {
     window.addEventListener('offline', onOffline);
     if (navigator.onLine) void flushOffline();
     return () => {
+      cancelled = true;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [focusSearch, flushOffline, refreshPending, lockedBranch]);
+  }, [flushOffline, refreshPending, lockedBranch]);
 
   const requestReplenish = async (product: Product, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -290,6 +332,7 @@ export default function POSPage() {
   }, [products, search]);
 
   const addToCart = useCallback((product: Product) => {
+    if (!assertWritable()) return;
     const status = (product.stock_status || resolveStockStatus(product.total_stock, product.min_stock)) as StockStatus;
     setCart((prev) => {
       const existing = prev.find((l) => l.product.id === product.id);
@@ -397,6 +440,7 @@ export default function POSPage() {
   const selectedCustomer = customers.find((c) => c.id === customer);
 
   const checkout = async () => {
+    if (!assertWritable()) return;
     if (!branch || cart.length === 0) return;
     setError(null);
 
@@ -494,9 +538,10 @@ export default function POSPage() {
       sx={{
         display: 'flex',
         flexDirection: 'column',
-        // Desktop : hauteur viewport sous AppBar + padding page → seuls les produits défilent
-        height: { md: 'calc(100vh - 64px - 48px)' },
+        flex: 1,
+        height: '100%',
         minHeight: 0,
+        overflow: 'hidden',
       }}
     >
       <Box sx={{ flexShrink: 0 }}>
@@ -547,9 +592,9 @@ export default function POSPage() {
         spacing={2}
         alignItems="stretch"
         sx={{
-          flex: { md: 1 },
+          flex: 1,
           minHeight: 0,
-          overflow: { md: 'hidden' },
+          overflow: 'hidden',
         }}
       >
         <Grid
@@ -558,7 +603,11 @@ export default function POSPage() {
             display: 'flex',
             flexDirection: 'column',
             minHeight: 0,
-            height: { md: '100%' },
+            height: '100%',
+            overflow: 'hidden',
+            // Sur mobile, catalogue au-dessus du panier fixe
+            flex: { xs: 1, md: 'unset' },
+            order: { xs: 1, md: 0 },
           }}
         >
           <TextField
@@ -568,7 +617,6 @@ export default function POSPage() {
             onChange={(e) => { setSearch(e.target.value); setError(null); }}
             onKeyDown={handleSearchKeyDown}
             fullWidth
-            autoFocus
             disabled={scanning}
             sx={{ mb: 1.5, flexShrink: 0 }}
             InputProps={{
@@ -592,13 +640,14 @@ export default function POSPage() {
                 </InputAdornment>
               ),
             }}
-            helperText={tr('Scanner USB/Bluetooth : placez le curseur ici, scannez — le produit s’ajoute automatiquement.')}
+            FormHelperTextProps={{ sx: { display: { xs: 'none', sm: 'block' } } }}
+            helperText={tr('Optionnel : cliquez ici pour scanner USB, ou choisissez un produit ci-dessous.')}
           />
 
           {error && <Alert severity="error" sx={{ mb: 1.5, flexShrink: 0 }} onClose={() => setError(null)}>{error}</Alert>}
 
-          <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', pr: 0.5 }}>
-            <Grid container spacing={1.5}>
+          <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', pr: 0.5, pb: { xs: 1, md: 0 } }}>
+            <Grid container spacing={{ xs: 1, sm: 1.5 }}>
               {filtered.map((p) => {
                 const img = productImageUrl(p.image);
                 const raw = (p.stock_status || resolveStockStatus(p.total_stock, p.min_stock)) as StockStatus;
@@ -611,18 +660,19 @@ export default function POSPage() {
                         height: '100%',
                         borderTop: `3px solid ${STOCK_STATUS_HEX[status] || STOCK_STATUS_HEX.ok}`,
                       }}
-                      onClick={() => { addToCart(p); focusSearch(); }}
+                      onClick={() => { addToCart(p); }}
                     >
-                      <CardContent sx={{ p: 1.5 }}>
+                      <CardContent sx={{ p: { xs: 1, sm: 1.5 }, '&:last-child': { pb: { xs: 1, sm: 1.5 } } }}>
                         <Avatar
                           variant="rounded"
                           src={img}
                           alt={p.name}
-                          sx={{ width: '100%', height: 72, bgcolor: '#EEF1F5', mb: 1 }}
+                          slotProps={{ img: { loading: 'lazy' } }}
+                          sx={{ width: '100%', height: { xs: 52, sm: 72 }, bgcolor: '#EEF1F5', mb: 0.75 }}
                         >
                           📦
                         </Avatar>
-                        <Typography variant="body2" fontWeight={600} noWrap>{p.name}</Typography>
+                        <Typography variant="body2" fontWeight={600} noWrap sx={{ fontSize: { xs: 12, sm: 14 } }}>{p.name}</Typography>
                         <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.5 }} flexWrap="wrap" useFlexGap>
                           <Typography variant="caption" color="primary" fontWeight={700}>
                             {formatCurrency(p.sale_price)}
@@ -666,16 +716,26 @@ export default function POSPage() {
           sx={{
             height: { md: '100%' },
             minHeight: 0,
+            // Compact mobile: ~2 lignes produits + total + Encaisser
+            maxHeight: { xs: 'min(34dvh, 260px)', md: 'none' },
             display: 'flex',
             flexDirection: 'column',
+            flexShrink: 0,
+            order: { xs: 2, md: 0 },
+            position: { xs: 'sticky', md: 'relative' },
+            bottom: { xs: 0, md: 'auto' },
+            zIndex: { xs: 8, md: 'auto' },
           }}
         >
           <Card
             sx={{
-              height: { md: '100%' },
+              height: { xs: '100%', md: '100%' },
               display: 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
+              boxShadow: { xs: '0 -6px 24px rgba(15,23,42,0.14)', md: undefined },
+              borderTop: { xs: '2px solid', md: undefined },
+              borderColor: { xs: 'divider', md: undefined },
             }}
           >
             <CardContent
@@ -685,103 +745,145 @@ export default function POSPage() {
                 flex: 1,
                 minHeight: 0,
                 overflow: 'hidden',
-                '&:last-child': { pb: 2 },
+                py: 1.25,
+                px: 1.5,
+                '&:last-child': { pb: 1.25 },
               }}
             >
-              <Typography variant="h6" gutterBottom sx={{ flexShrink: 0 }}>{tr('Panier')}</Typography>
-              <Stack spacing={1.5} sx={{ flexShrink: 0 }}>
-                <TextField
-                  select
-                  size="small"
-                  label={tr('Boutique')}
-                  value={branch}
-                  onChange={(e) => setBranch(Number(e.target.value))}
-                  fullWidth
-                  disabled={branchLocked}
-                  helperText={branchLocked ? tr('Point de vente assigné') : undefined}
-                >
-                  {branches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
-                </TextField>
-                <TextField
-                  select
-                  size="small"
-                  label={method === 'credit' ? tr('Client (obligatoire)') : tr('Client (optionnel)')}
-                  value={customer}
-                  onChange={(e) => setCustomer(e.target.value ? Number(e.target.value) : '')}
-                  fullWidth
-                  required={method === 'credit'}
-                  error={method === 'credit' && !customer}
-                >
-                  <MenuItem value="">{tr('Client de passage')}</MenuItem>
-                  {customers.map((c) => (
-                    <MenuItem key={c.id} value={c.id}>
-                      {c.name}
-                      {canCredit && Number(c.balance) > 0 ? ` · ${tr('dette')} ${formatCurrency(c.balance)}` : ''}
-                    </MenuItem>
-                  ))}
-                </TextField>
-                {canCredit && method === 'credit' && selectedCustomer && (
-                  <Typography variant="caption" color="text.secondary">
-                    {tr('Dette')} : {formatCurrency(selectedCustomer.balance || 0)}
-                    {Number(selectedCustomer.credit_limit) > 0
-                      ? ` · ${tr('plafond')} ${formatCurrency(selectedCustomer.credit_limit)}`
-                      : ` · ${tr('plafond illimité')}`}
+              {/* Scroll : boutique / client / paiement en haut — lignes produits en bas (vue par défaut). */}
+              <Box
+                ref={cartScrollRef}
+                sx={{
+                  flex: 1,
+                  minHeight: 0,
+                  overflow: 'auto',
+                  WebkitOverflowScrolling: 'touch',
+                }}
+              >
+                <Stack spacing={1} sx={{ mb: 1 }}>
+                  <TextField
+                    select
+                    size="small"
+                    label={tr('Boutique')}
+                    value={branch}
+                    onChange={(e) => setBranch(Number(e.target.value))}
+                    fullWidth
+                    disabled={branchLocked}
+                    helperText={branchLocked ? tr('Point de vente assigné') : undefined}
+                  >
+                    {branches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
+                  </TextField>
+                  <TextField
+                    select
+                    size="small"
+                    label={method === 'credit' ? tr('Client (obligatoire)') : tr('Client (optionnel)')}
+                    value={customer}
+                    onChange={(e) => setCustomer(e.target.value ? Number(e.target.value) : '')}
+                    fullWidth
+                    required={method === 'credit'}
+                    error={method === 'credit' && !customer}
+                  >
+                    <MenuItem value="">{tr('Client de passage')}</MenuItem>
+                    {customers.map((c) => (
+                      <MenuItem key={c.id} value={c.id}>
+                        {c.name}
+                        {canCredit && Number(c.balance) > 0 ? ` · ${tr('dette')} ${formatCurrency(c.balance)}` : ''}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                  {canCredit && method === 'credit' && selectedCustomer && (
+                    <Typography variant="caption" color="text.secondary">
+                      {tr('Dette')} : {formatCurrency(selectedCustomer.balance || 0)}
+                      {Number(selectedCustomer.credit_limit) > 0
+                        ? ` · ${tr('plafond')} ${formatCurrency(selectedCustomer.credit_limit)}`
+                        : ` · ${tr('plafond illimité')}`}
+                    </Typography>
+                  )}
+                  <TextField
+                    select
+                    size="small"
+                    label={tr('Mode de paiement')}
+                    value={method}
+                    onChange={(e) => setMethod(e.target.value as PaymentMethod)}
+                    fullWidth
+                  >
+                    <MenuItem value="cash">{tr('Espèces')}</MenuItem>
+                    <MenuItem value="mobile_money">{tr('Mobile Money (Wave / Orange)')}</MenuItem>
+                    <MenuItem value="card">{tr('Carte bancaire')}</MenuItem>
+                    {canCredit && <MenuItem value="credit">{tr('Crédit (dette client)')}</MenuItem>}
+                  </TextField>
+                </Stack>
+
+                <Divider sx={{ my: 1 }} />
+
+                {cart.length === 0 ? (
+                  <Typography color="text.secondary" variant="caption" align="center" sx={{ display: 'block', py: 1.5 }}>
+                    {tr('Scannez un produit ou cliquez dans le catalogue.')}
                   </Typography>
-                )}
-              </Stack>
-
-              <Divider sx={{ my: 2, flexShrink: 0 }} />
-
-              {cart.length === 0 ? (
-                <Typography color="text.secondary" variant="body2" align="center" sx={{ py: 3, flex: 1 }}>
-                  {tr('Scannez un produit ou cliquez dans le catalogue.')}
-                </Typography>
-              ) : (
-                <List dense sx={{ flex: 1, minHeight: 0, overflow: 'auto', py: 0 }}>
-                  {cart.map((l) => (
-                    <Box key={l.product.id} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 0.5 }}>
-                      <Avatar
-                        variant="rounded"
-                        src={productImageUrl(l.product.image)}
-                        sx={{ width: 36, height: 36, bgcolor: '#EEF1F5' }}
+                ) : (
+                  <List dense disablePadding sx={{ py: 0 }}>
+                    {cart.map((l) => (
+                      <Box
+                        key={l.product.id}
+                        sx={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 0.5,
+                          py: 0.25,
+                          minHeight: 36,
+                        }}
                       >
-                        📦
-                      </Avatar>
-                      <ListItemText
-                        primary={l.product.name}
-                        secondary={
-                          Number(l.product.wholesale_price || 0) > 0 && l.quantity >= Number(l.product.wholesale_min_qty || 10)
-                            ? `${formatCurrency(unitPriceForQty(l.product, l.quantity))} × ${formatNumber(l.quantity)} · ${tr('prix gros')}`
-                            : formatCurrency(unitPriceForQty(l.product, l.quantity) * l.quantity)
-                        }
-                        primaryTypographyProps={{ variant: 'body2', fontWeight: 600 }}
-                      />
-                      <IconButton size="small" onClick={() => changeQty(l.product.id, -1)}><RemoveIcon fontSize="small" /></IconButton>
-                      <Typography sx={{ minWidth: 20, textAlign: 'center' }}>{formatNumber(l.quantity)}</Typography>
-                      <IconButton size="small" onClick={() => changeQty(l.product.id, 1)}><AddIcon fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={() => removeLine(l.product.id)}><DeleteIcon fontSize="small" /></IconButton>
-                    </Box>
-                  ))}
-                </List>
-              )}
+                        <ListItemText
+                          primary={l.product.name}
+                          secondary={
+                            Number(l.product.wholesale_price || 0) > 0 && l.quantity >= Number(l.product.wholesale_min_qty || 10)
+                              ? `${formatCurrency(unitPriceForQty(l.product, l.quantity))} × ${formatNumber(l.quantity)} · ${tr('prix gros')}`
+                              : formatCurrency(unitPriceForQty(l.product, l.quantity) * l.quantity)
+                          }
+                          primaryTypographyProps={{ variant: 'body2', fontWeight: 600, noWrap: true, fontSize: 13 }}
+                          secondaryTypographyProps={{ variant: 'caption', noWrap: true }}
+                          sx={{ my: 0, minWidth: 0 }}
+                        />
+                        <IconButton size="small" sx={{ p: 0.35 }} onClick={() => changeQty(l.product.id, -1)}>
+                          <RemoveIcon sx={{ fontSize: 16 }} />
+                        </IconButton>
+                        <Typography variant="body2" sx={{ minWidth: 16, textAlign: 'center', fontWeight: 600, fontSize: 13 }}>
+                          {formatNumber(l.quantity)}
+                        </Typography>
+                        <IconButton size="small" sx={{ p: 0.35 }} onClick={() => changeQty(l.product.id, 1)}>
+                          <AddIcon sx={{ fontSize: 16 }} />
+                        </IconButton>
+                        <IconButton size="small" color="error" sx={{ p: 0.35 }} onClick={() => removeLine(l.product.id)}>
+                          <DeleteIcon sx={{ fontSize: 16 }} />
+                        </IconButton>
+                      </Box>
+                    ))}
+                  </List>
+                )}
+              </Box>
 
-              <Divider sx={{ my: 2, flexShrink: 0 }} />
-
-              <Box sx={{ flexShrink: 0 }}>
-                <TextField select size="small" label={tr('Mode de paiement')} value={method}
-                  onChange={(e) => setMethod(e.target.value as PaymentMethod)} fullWidth sx={{ mb: 2 }}>
-                  <MenuItem value="cash">{tr('Espèces')}</MenuItem>
-                  <MenuItem value="mobile_money">{tr('Mobile Money (Wave / Orange)')}</MenuItem>
-                  <MenuItem value="card">{tr('Carte bancaire')}</MenuItem>
-                  {canCredit && <MenuItem value="credit">{tr('Crédit (dette client)')}</MenuItem>}
-                </TextField>
-
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
-                  <Typography variant="h6">{tr('Total')}</Typography>
-                  <Typography variant="h6" color="primary">{formatCurrency(total)}</Typography>
+              {/* Pied fixe : toujours visible */}
+              <Box
+                sx={{
+                  flexShrink: 0,
+                  pt: 1,
+                  mt: 0.5,
+                  borderTop: '1px solid',
+                  borderColor: 'divider',
+                }}
+              >
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', mb: 0.75 }}>
+                  <Typography variant="subtitle1" fontWeight={700}>{tr('Total')}</Typography>
+                  <Typography variant="subtitle1" fontWeight={700} color="primary">{formatCurrency(total)}</Typography>
                 </Box>
-
-                <Button variant="contained" size="large" fullWidth disabled={cart.length === 0 || processing || !branch} onClick={checkout}>
+                <Button
+                  variant="contained"
+                  size="medium"
+                  fullWidth
+                  disabled={cart.length === 0 || processing || !branch}
+                  onClick={checkout}
+                  sx={{ py: 1, fontWeight: 700 }}
+                >
                   {processing ? tr('Encaissement...') : tr('Encaisser')}
                 </Button>
               </Box>
@@ -790,11 +892,15 @@ export default function POSPage() {
         </Grid>
       </Grid>
 
-      <WebcamBarcodeScanner
-        open={cameraOpen}
-        onClose={() => { setCameraOpen(false); focusSearch(); }}
-        onScan={handleCameraScan}
-      />
+      {cameraOpen && (
+        <Suspense fallback={null}>
+          <WebcamBarcodeScanner
+            open={cameraOpen}
+            onClose={() => { setCameraOpen(false); }}
+            onScan={handleCameraScan}
+          />
+        </Suspense>
+      )}
 
       <Snackbar open={!!toast} autoHideDuration={2500} onClose={() => setToast(null)} message={toast || ''} />
     </Box>

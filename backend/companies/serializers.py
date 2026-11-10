@@ -182,4 +182,4 @@ class SubscriptionSettingsSerializer(serializers.Serializer):
 class ChangePlanSerializer(serializers.Serializer):
     plan_code = serializers.CharField()
     billing_cycle = serializers.ChoiceField(choices=['monthly', 'annual'], default='monthly')
-    months = serializers.IntegerField(required=False, default=1, min_value=1, max_value=12)
+    months = serializers.ChoiceField(choices=[1, 12], required=False, default=1)

@@ -1,4 +1,6 @@
-import { api, clearTokens, saveTokens } from './client';
+import axios from 'axios';
+import { API_BASE_URL } from '../config/api';
+import { api, clearTokens, getRefreshToken, saveTokens } from './client';
 import { cached, cacheInvalidate } from './cache';
 
 export interface User {
@@ -108,6 +110,7 @@ export interface Product {
   max_stock: string | null;
   total_stock: string;
   image: string | null;
+  images?: Array<{ id: number | null; url: string; position: number }>;
   track_batches: boolean;
   is_active: boolean;
   barcodes: Array<{
@@ -166,7 +169,12 @@ export async function fetchDashboard(): Promise<DashboardData> {
 
 export async function logout() {
   try {
-    await api.post('/auth/logout/');
+    const refresh = await getRefreshToken();
+    if (refresh) {
+      await axios.post(`${API_BASE_URL}/auth/logout/`, { refresh }, { timeout: 8000 });
+    }
+  } catch {
+    /* ignore */
   } finally {
     await clearTokens();
   }
@@ -197,19 +205,35 @@ export async function fetchProducts(search?: string): Promise<Product[]> {
   }, 30_000);
 }
 
+function pageResults<T>(data: unknown): T[] {
+  if (Array.isArray(data)) return data as T[];
+  const results = (data as { results?: T[] } | null)?.results;
+  return Array.isArray(results) ? results : [];
+}
+
 export async function fetchUnits(): Promise<OptionItem[]> {
-  const { data } = await api.get('/units/');
-  return data.results;
+  const { data } = await api.get('/units/', { params: { page_size: 200 } });
+  return pageResults<OptionItem>(data);
 }
 
 export async function fetchCategories(): Promise<OptionItem[]> {
-  const { data } = await api.get('/categories/');
-  return data.results;
+  const { data } = await api.get('/categories/', { params: { page_size: 200 } });
+  return pageResults<OptionItem>(data);
+}
+
+export async function createCategory(name: string): Promise<OptionItem> {
+  const { data } = await api.post('/categories/', { name: name.trim(), is_active: true });
+  return data as OptionItem;
 }
 
 export async function fetchBrands(): Promise<OptionItem[]> {
-  const { data } = await api.get('/brands/');
-  return data.results;
+  const { data } = await api.get('/brands/', { params: { page_size: 200 } });
+  return pageResults<OptionItem>(data);
+}
+
+export async function createBrand(name: string): Promise<OptionItem> {
+  const { data } = await api.post('/brands/', { name: name.trim(), is_active: true });
+  return data as OptionItem;
 }
 
 export async function createProduct(payload: {
@@ -217,8 +241,11 @@ export async function createProduct(payload: {
   sku?: string;
   description?: string;
   category?: number | null;
+  category_name?: string;
   brand?: number | null;
-  unit: number;
+  brand_name?: string;
+  unit?: number | null;
+  unit_name?: string;
   purchase_price: string;
   sale_price: string;
   wholesale_price?: string | null;
@@ -230,6 +257,7 @@ export async function createProduct(payload: {
   max_stock?: string;
   track_batches?: boolean;
   barcodes?: Array<{ code: string; is_primary: boolean }>;
+  initial_stock?: string;
 }) {
   const { data } = await api.post('/products/', payload);
   cacheInvalidate('products:');

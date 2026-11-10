@@ -35,7 +35,7 @@ class WaveCheckout(TimeStampedModel):
     client_reference = models.CharField(max_length=100, db_index=True)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     currency = models.CharField(max_length=3, default='XOF')
-    wave_launch_url = models.URLField(blank=True)
+    wave_launch_url = models.URLField(max_length=2048, blank=True)
     status = models.CharField(
         max_length=20,
         choices=CheckoutStatus.choices,
@@ -88,7 +88,7 @@ class SubscriptionWaveCheckout(TimeStampedModel):
     client_reference = models.CharField(max_length=100, db_index=True)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     currency = models.CharField(max_length=3, default='XOF')
-    wave_launch_url = models.URLField(blank=True)
+    wave_launch_url = models.URLField(max_length=2048, blank=True)
     status = models.CharField(
         max_length=20,
         choices=CheckoutStatus.choices,

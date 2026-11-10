@@ -27,6 +27,7 @@ export const MODULE_PERMISSION_MAP: Record<string, string> = {
 
 export type UserLike = {
   is_company_admin?: boolean;
+  is_superuser?: boolean;
   permissions?: string[];
   flags?: Record<string, boolean>;
   scope?: { flags?: Record<string, boolean>; is_cashier?: boolean };
@@ -65,12 +66,14 @@ export function canAccessNavItem(
   opts: {
     module?: string;
     adminOnly?: boolean;
+    superuserOnly?: boolean;
     flag?: string;
     /** Masquer pour les caissiers même s'ils ont GS (ex. stock magasin en lecture) */
     hideForCashier?: boolean;
   },
 ): boolean {
   if (!user) return false;
+  if (opts.superuserOnly && !user.is_superuser) return false;
   if (opts.adminOnly && !user.is_company_admin && !hasFlag(user, 'can_create_user')) {
     return false;
   }

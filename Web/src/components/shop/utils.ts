@@ -1,13 +1,36 @@
-import { API_BASE_URL } from '../../config/api';
 import type { ShopInfo, ShopProduct } from '../../api/shop';
+import { shopProductShareUrl } from '../../api/shop';
+import { mediaUrl } from '../../utils/media';
+
+/** Ouvre le menu de partage natif (WhatsApp, etc.) ; sinon copie le lien. */
+export async function shareShopProduct(
+  shop: ShopInfo,
+  product: ShopProduct,
+): Promise<'shared' | 'copied' | 'cancelled'> {
+  const url = shopProductShareUrl(shop.slug, product.id);
+  const title = product.name;
+  const text = shop.name ? `${product.name} — ${shop.name}` : product.name;
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title, text, url });
+      return 'shared';
+    } catch (err) {
+      // AbortError = utilisateur a fermé le menu
+      if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
+    }
+  }
+
+  try {
+    await navigator.clipboard.writeText(url);
+    return 'copied';
+  } catch {
+    return 'cancelled';
+  }
+}
 
 export function shopImageUrl(image: string | null | undefined): string | undefined {
-  if (!image) return undefined;
-  if (image.startsWith('http://') || image.startsWith('https://') || image.startsWith('blob:')) {
-    return image;
-  }
-  const origin = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
-  return `${origin}${image.startsWith('/') ? '' : '/'}${image}`;
+  return mediaUrl(image);
 }
 
 export function unitPrice(p: ShopProduct, qty: number): number {

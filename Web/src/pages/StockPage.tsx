@@ -45,7 +45,6 @@ import StockTransferDialog from '../components/StockTransferDialog';
 import StockEntryExitDialog from '../components/StockEntryExitDialog';
 import InventorySessionDialog from '../components/InventorySessionDialog';
 import StockHistoryDialog from '../components/StockHistoryDialog';
-import QuickStockEntry from '../components/QuickStockEntry';
 import { BRAND } from '../theme';
 import { fadeUpSx } from '../theme/motion';
 import {
@@ -76,8 +75,8 @@ import {
 } from '../api/stock';
 import { fetchProducts, type Product } from '../api/auth';
 import { getApiErrorMessage } from '../api/client';
-import { API_BASE_URL } from '../config/api';
 import { formatCurrency, formatDate, formatNumber } from '../utils/format';
+import { mediaUrl } from '../utils/media';
 import { useLocale } from '../locale/useLocale';
 
 const STATUS_COLORS: Record<string, 'error' | 'warning' | 'success' | 'default'> = {
@@ -99,9 +98,7 @@ const ALERT_COLORS: Record<string, 'error' | 'warning' | 'info'> = {
 };
 
 function imageUrl(image: string | null): string | undefined {
-  if (!image) return undefined;
-  if (image.startsWith('http')) return image;
-  return `${API_BASE_URL.replace('/api/v1', '')}${image}`;
+  return mediaUrl(image);
 }
 
 interface ListFilters {
@@ -405,38 +402,47 @@ export default function StockPage() {
         title={tr('Gestion des stocks')}
         subtitle={tr('Ajoutez, suivez et contrôlez votre stock en quelques clics')}
         action={
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ width: { xs: '100%', sm: 'auto' } }}>
             <Button
               variant="contained"
               color="success"
-              size="large"
+              size="small"
               startIcon={<AddIcon />}
               onClick={() => openEntry()}
-              sx={{ fontWeight: 800, px: 2.5 }}
+              sx={{ fontWeight: 800, flex: { xs: '1 1 auto', sm: '0 0 auto' } }}
             >
               {tr('Ajouter du stock')}
             </Button>
-            <Button variant="outlined" color="error" startIcon={<RemoveIcon />} onClick={() => openExit()}>
+            <Button
+              variant="outlined"
+              color="error"
+              size="small"
+              startIcon={<RemoveIcon />}
+              onClick={() => openExit()}
+              sx={{ flex: { xs: '1 1 auto', sm: '0 0 auto' } }}
+            >
               {tr('Retirer')}
             </Button>
-            <Button variant="outlined" startIcon={<SwapHorizIcon />} onClick={() => navigate('/transfers')}
-              disabled={warehouses.length < 2}>
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<SwapHorizIcon />}
+              onClick={() => navigate('/transfers')}
+              disabled={warehouses.length < 2}
+            >
               {tr('Transférer')}
             </Button>
-            <Button variant="outlined" color="warning" startIcon={<FactCheckIcon />}
-              onClick={() => setInventoryDialog({ open: true, sessionId: null })}>
+            <Button
+              variant="outlined"
+              color="warning"
+              size="small"
+              startIcon={<FactCheckIcon />}
+              onClick={() => setInventoryDialog({ open: true, sessionId: null })}
+            >
               {tr('Inventaire')}
             </Button>
           </Stack>
         }
-      />
-
-      <QuickStockEntry
-        warehouses={warehouses}
-        products={products}
-        defaultWarehouse={warehouse}
-        onDone={refreshAll}
-        onOpenAdvanced={(productId) => openEntry(productId)}
       />
 
       <Grid container spacing={2} sx={{ mb: 3, ...fadeUpSx(80) }}>

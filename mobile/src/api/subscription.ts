@@ -64,7 +64,12 @@ export async function changePlan(planCode: string, billingCycle: 'monthly' | 'an
   return data as Subscription;
 }
 
+export function hasPlanFeature(subscription: Subscription | null, feature: string): boolean {
+  if (!subscription) return false;
+  return subscription.features.includes('all') || subscription.features.includes(feature);
+}
+
 export function hasFeature(subscription: Subscription | null, feature: string): boolean {
   if (!subscription || !subscription.is_valid) return false;
-  return subscription.features.includes('all') || subscription.features.includes(feature);
+  return hasPlanFeature(subscription, feature);
 }

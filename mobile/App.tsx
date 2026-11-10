@@ -1,13 +1,14 @@
 import { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer } from '@react-navigation/native';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, AppState, View } from 'react-native';
 import { Provider as PaperProvider, Portal } from 'react-native-paper';
 import { Provider as ReduxProvider } from 'react-redux';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { store } from './src/store';
 import { useAppDispatch, useAppSelector } from './src/store/hooks';
+import { keepSessionAlive } from './src/api/client';
 import { bootstrapAuth } from './src/store/authSlice';
 import { theme } from './src/theme';
 import { colors } from './src/theme/colors';
@@ -20,6 +21,12 @@ function RootNavigator() {
 
   useEffect(() => {
     dispatch(bootstrapAuth());
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void keepSessionAlive();
+      }
+    });
+    return () => sub.remove();
   }, [dispatch]);
 
   if (isBootstrapping) {

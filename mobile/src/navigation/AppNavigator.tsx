@@ -18,6 +18,7 @@ import LabelsScreen from '../screens/LabelsScreen';
 import TraceabilityScreen from '../screens/TraceabilityScreen';
 import StockRequestsScreen from '../screens/StockRequestsScreen';
 import ShopOrdersScreen from '../screens/ShopOrdersScreen';
+import AssistantScreen from '../screens/AssistantScreen';
 import { nativeHeaderOptions } from '../components/AppHeader';
 import type { AppStackParamList } from './types';
 
@@ -63,6 +64,8 @@ export default function AppNavigator() {
         options={{ headerShown: false }} />
       <Stack.Screen name="ShopOrders" component={ShopOrdersScreen}
         options={{ headerShown: false }} />
+      <Stack.Screen name="Assistant" component={AssistantScreen}
+        options={{ headerShown: false, animation: 'slide_from_bottom' }} />
     </Stack.Navigator>
   );
 }
