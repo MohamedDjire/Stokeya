@@ -18,15 +18,14 @@ import ShareIcon from '@mui/icons-material/IosShare';
 import RemoveIcon from '@mui/icons-material/Remove';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
 import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
 import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
 import type { ShopInfo, ShopProduct } from '../../api/shop';
 import { formatCurrency, formatNumber } from '../../utils/format';
 import { useLocale } from '../../locale/useLocale';
 import { shareShopProduct, shopImageUrl, unitPrice } from './utils';
-import { SHOP, SHOP_EASE, safeAlpha, shopPlaceholderBg, shopPrimary } from './shopTheme';
-import { productStatus } from './ShopCatalog';
+import { SHOP, SHOP_EASE, initials, productTint, shopPrimary } from './shopTheme';
+import { productStatus, scarcity } from './ShopCatalog';
 import { SlideUp } from './transitions';
 
 
@@ -51,6 +50,7 @@ export default function ShopProductDialog({
   const [selections, setSelections] = useState<Record<string, string>>({});
   const [activeImage, setActiveImage] = useState(0);
   const [expanded, setExpanded] = useState(false);
+  const [brokenImgs, setBrokenImgs] = useState<Record<string, true>>({});
   const primary = shopPrimary(shop.primary_color);
 
   useEffect(() => {
@@ -77,7 +77,9 @@ export default function ShopProductDialog({
     : (product.image ? [product.image] : [])
   );
   const safeIndex = Math.min(activeImage, Math.max(gallery.length - 1, 0));
-  const img = shopImageUrl(gallery[safeIndex] || product.image);
+  const rawImg = shopImageUrl(gallery[safeIndex] || product.image);
+  const img = rawImg && !brokenImgs[rawImg] ? rawImg : undefined;
+  const tint = productTint(product.category_name || product.name);
   const price = unitPrice(product, qty);
   const retail = Number(product.price || 0);
   const wholesale = Number(product.wholesale_price || 0);
@@ -147,7 +149,7 @@ export default function ShopProductDialog({
               maxHeight: { xs: '52vh', md: 'none' },
               mx: 'auto',
               width: '100%',
-              background: img ? undefined : shopPlaceholderBg(primary),
+              background: img ? undefined : `radial-gradient(circle at 78% 18%, ${tint.accent} 0, transparent 40%), radial-gradient(circle at 12% 92%, ${tint.accent} 0, transparent 36%), ${tint.bg}`,
               overflow: 'hidden',
             }}
           >
@@ -157,6 +159,7 @@ export default function ShopProductDialog({
                 component="img"
                 src={img}
                 alt={product.name}
+                onError={() => setBrokenImgs((b) => ({ ...b, [img]: true }))}
                 sx={{
                   width: '100%',
                   height: '100%',
@@ -167,8 +170,10 @@ export default function ShopProductDialog({
                 }}
               />
             ) : (
-              <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: safeAlpha(primary, 0.4) }}>
-                <ImageOutlinedIcon sx={{ fontSize: 56 }} />
+              <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+                <Box sx={{ width: '42%', aspectRatio: '1', borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,.72)', boxShadow: '0 16px 40px rgba(15,27,36,.12)' }}>
+                  <Typography sx={{ fontWeight: 800, fontSize: { xs: '2.4rem', md: '3.2rem' }, color: tint.ink, letterSpacing: '-0.03em' }}>{initials(product.name)}</Typography>
+                </Box>
               </Box>
             )}
             {gallery.length > 1 && (
@@ -354,14 +359,25 @@ export default function ShopProductDialog({
               </Box>
             )}
 
-            {shop.show_stock && (
-              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 2 }}>
-                <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: out ? '#DC2626' : '#16A34A' }} />
-                <Typography sx={{ fontSize: '0.82rem', color: out ? '#B91C1C' : SHOP.muted, fontWeight: 600 }}>
-                  {out ? tr('Épuisé') : `${formatNumber(product.stock_available ?? 0)} ${tr('en stock')}`}
-                </Typography>
-              </Stack>
-            )}
+            {(() => {
+              const left = scarcity(product, shop.show_stock);
+              const color = out ? '#DC2626' : left != null ? '#EA580C' : '#16A34A';
+              const label = out
+                ? tr('Épuisé')
+                : left != null
+                  ? (left === 1 ? tr('Dernier article disponible') : `${tr('Plus que')} ${left} ${tr('en stock')}`)
+                  : shop.show_stock && product.stock_available != null
+                    ? `${tr('En stock')} · ${formatNumber(product.stock_available)}`
+                    : tr('En stock');
+              return (
+                <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 2 }}>
+                  <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: color, boxShadow: `0 0 0 3px ${color}22` }} />
+                  <Typography sx={{ fontSize: '0.82rem', color: out ? '#B91C1C' : left != null ? '#C2410C' : '#15803D', fontWeight: 700 }}>
+                    {label}
+                  </Typography>
+                </Stack>
+              );
+            })()}
           </Box>
 
           {/* Barre d'action */}

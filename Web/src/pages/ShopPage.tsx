@@ -58,6 +58,8 @@ export default function ShopPage() {
   const [shopError, setShopError] = useState<string | null>(null);
   const [shopClosed, setShopClosed] = useState(false);
   const [products, setProducts] = useState<ShopProduct[]>([]);
+  /** Catalogue complet (non filtré) : sert à la bannière d'accueil. */
+  const [allProducts, setAllProducts] = useState<ShopProduct[]>([]);
   const [categories, setCategories] = useState<Array<{ id: number; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState(0);
@@ -98,6 +100,7 @@ export default function ShopPage() {
         setShop(s);
         const list = await fetchShopProducts(s.slug);
         setProducts(list);
+        setAllProducts(list);
         const used = new Map<number, { id: number; name: string }>();
         list.forEach((p) => {
           if (p.category_id && p.category_name) {
@@ -382,6 +385,9 @@ export default function ShopPage() {
         onCartOpen={() => setCartOpen(true)}
         showSearch={tab === 0}
         nav={<ShopNavTabs value={tab} onChange={setTab} primary={primary} />}
+        heroProducts={allProducts.filter((p) => p.image && p.in_stock !== false).slice(0, 3)}
+        productCount={allProducts.length}
+        categoryCount={categories.length}
       >
         {tab === 0 && (
           <ShopCatalog

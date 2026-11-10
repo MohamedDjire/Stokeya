@@ -61,8 +61,8 @@ export default function ShopNavTabs({ value, onChange, primary }: Props) {
               aria-selected={active}
               onClick={() => onChange(index)}
               sx={{
-                flex: 1,
-                minWidth: { sm: 150 },
+                flex: '1 1 0',
+                minWidth: { xs: 0, sm: 150 },
                 height: 36,
                 px: { xs: 1, sm: 2 },
                 gap: 0.75,
@@ -73,7 +73,7 @@ export default function ShopNavTabs({ value, onChange, primary }: Props) {
                 color: active ? '#fff' : SHOP.muted,
                 transition: 'color .25s',
                 '&:hover': { color: active ? '#fff' : SHOP.ink },
-                '& svg': { display: { xs: index === 1 ? 'none' : 'inline-block', sm: 'inline-block' } },
+                '& svg': { display: { xs: 'none', sm: 'inline-block' } },
               }}
             >
               {item.icon}

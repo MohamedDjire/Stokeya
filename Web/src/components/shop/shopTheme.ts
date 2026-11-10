@@ -51,3 +51,28 @@ export function safeAlpha(color: string, value: number) {
     return alpha(SHOP.primary, value);
   }
 }
+
+/** Teintes douces pour les produits sans photo (stables par nom). */
+const TINTS: Array<[string, string, string]> = [
+  ['#FDF2E9', '#F8D9BF', '#9A4A12'],
+  ['#EAF6F1', '#C7E9DA', '#1F6B4F'],
+  ['#EEF2FD', '#D2DCFA', '#2C46A0'],
+  ['#FBEFF3', '#F4CFDC', '#9B2C55'],
+  ['#F3F0FB', '#DCD3F5', '#5537A8'],
+  ['#EDF7FA', '#C9E7F0', '#13667F'],
+  ['#FBF6E6', '#F1E2AE', '#7A5D0B'],
+  ['#F1F5F0', '#D5E3D0', '#3D6131'],
+];
+
+export function productTint(seed: string) {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+  const [bg, accent, ink] = TINTS[h % TINTS.length];
+  return { bg, accent, ink };
+}
+
+export function initials(name: string) {
+  const words = name.trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  if (!words.length) return '•';
+  return (words.length === 1 ? words[0].slice(0, 2) : words[0][0] + words[1][0]).toUpperCase();
+}
