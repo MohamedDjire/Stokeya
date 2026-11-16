@@ -11,7 +11,30 @@ from inventory.services import (
     ensure_product_stock,
 )
 from warehouses.models import Warehouse
-from .models import Barcode, Product, ProductBatch
+from .models import (
+    MAX_WHOLESALE_TIERS,
+    Barcode,
+    Product,
+    ProductBatch,
+    build_wholesale_tier,
+)
+
+_LEGACY_WHOLESALE_KEYS = (
+    'wholesale_price', 'wholesale_min_qty',
+    'wholesale_discount_type', 'wholesale_discount_value',
+)
+
+
+def _fmt_qty(value):
+    return format(value.normalize(), 'f')
+
+
+def _tier_to_json(tier):
+    return {
+        'min_qty': _fmt_qty(tier['min_qty']),
+        'type': tier['type'],
+        'value': format(tier['value'], 'f'),
+    }
 
 
 class BarcodeSerializer(serializers.ModelSerializer):
@@ -89,6 +112,9 @@ class ProductSerializer(serializers.ModelSerializer):
     )
     tags = serializers.SerializerMethodField()
     images = serializers.SerializerMethodField()
+    wholesale_tiers = serializers.ListField(
+        child=serializers.DictField(), required=False, allow_empty=True,
+    )
 
     class Meta:
         model = Product
@@ -96,7 +122,7 @@ class ProductSerializer(serializers.ModelSerializer):
             'id', 'name', 'sku', 'description', 'category', 'category_name',
             'brand', 'brand_name', 'unit', 'unit_name', 'purchase_price',
             'sale_price', 'wholesale_price', 'wholesale_min_qty',
-            'wholesale_discount_type', 'wholesale_discount_value',
+            'wholesale_discount_type', 'wholesale_discount_value', 'wholesale_tiers',
             'packaging', 'attributes',
             'tax_rate', 'min_stock', 'max_stock', 'image', 'images',
             'track_batches', 'is_active', 'barcodes', 'total_stock', 'stock_status',
@@ -115,6 +141,10 @@ class ProductSerializer(serializers.ModelSerializer):
         data['unit_name'] = instance.unit.name if instance.unit_id else ''
         data['brand_name'] = instance.brand.name if instance.brand_id else ''
         data['category_name'] = instance.category.name if instance.category_id else ''
+        data['wholesale_tiers'] = [
+            {**_tier_to_json(tier), 'unit_price': str(tier['unit_price'])}
+            for tier in instance.wholesale_tier_list()
+        ]
         return data
 
     def get_total_stock(self, obj):
@@ -213,30 +243,15 @@ class ProductSerializer(serializers.ModelSerializer):
         attrs = super().validate(attrs)
         inst = self.instance
         sale = Decimal(str(attrs.get('sale_price', inst.sale_price if inst else 0)))
-        dtype = attrs.get(
-            'wholesale_discount_type',
-            inst.wholesale_discount_type if inst else Product.WholesaleDiscountType.PRICE,
-        )
-        dval = attrs.get(
-            'wholesale_discount_value',
-            inst.wholesale_discount_value if inst else None,
-        )
-        wprice = attrs.get(
-            'wholesale_price',
-            inst.wholesale_price if inst else None,
-        )
-        if dtype == Product.WholesaleDiscountType.PERCENT and dval is not None and Decimal(str(dval)) > 0:
-            attrs['wholesale_price'] = (
-                sale * (Decimal('100') - Decimal(str(dval))) / Decimal('100')
-            ).quantize(Decimal('0.01'))
-        elif dtype == Product.WholesaleDiscountType.AMOUNT and dval is not None and Decimal(str(dval)) > 0:
-            computed = sale - Decimal(str(dval))
-            attrs['wholesale_price'] = computed.quantize(Decimal('0.01')) if computed > 0 else None
-        elif wprice is not None and Decimal(str(wprice or 0)) > 0:
-            attrs['wholesale_price'] = Decimal(str(wprice))
-        elif 'wholesale_price' in attrs or 'wholesale_discount_value' in attrs:
-            if not wprice and not dval:
-                attrs['wholesale_price'] = None
+        if 'wholesale_tiers' in attrs:
+            tiers = self._clean_tiers(attrs['wholesale_tiers'], sale)
+        elif any(key in attrs for key in _LEGACY_WHOLESALE_KEYS):
+            tiers = self._tiers_from_legacy(attrs, inst, sale)
+        elif inst is not None:
+            tiers = self._clean_tiers(inst.wholesale_tier_list(), sale, strict=False)
+        else:
+            tiers = []
+        self._apply_tiers(attrs, tiers)
         request = self.context.get('request')
         company = getattr(getattr(request, 'user', None), 'company', None)
         unit_name = attrs.pop('unit_name', None)
@@ -252,6 +267,92 @@ class ProductSerializer(serializers.ModelSerializer):
             from common.catalog_seed import resolve_product_category
             attrs['category'] = resolve_product_category(company, category_name)
         return attrs
+
+    def _clean_tiers(self, raw, sale, strict=True):
+        """Valide et ordonne les paliers de gros (5 max, prix décroissant avec la quantité)."""
+        if raw in (None, ''):
+            return []
+        if not isinstance(raw, (list, tuple)):
+            raise serializers.ValidationError({'wholesale_tiers': 'Format des prix de gros invalide.'})
+        tiers = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get('min_qty') or '').strip() == '' and str(item.get('value') or '').strip() == '':
+                continue  # ligne laissée vide
+            tier = build_wholesale_tier(sale, item)
+            if tier is None or tier['min_qty'] < 2 or tier['unit_price'] >= sale:
+                if not strict:
+                    continue
+                qty = str(item.get('min_qty') or '?')
+                if tier is None:
+                    msg = f'Palier « dès {qty} » : quantité ou réduction invalide.'
+                elif tier['min_qty'] < 2:
+                    msg = 'Un prix de gros commence à partir de 2 pièces minimum.'
+                else:
+                    msg = f'Palier « dès {qty} » : le prix de gros doit être inférieur au prix de vente.'
+                raise serializers.ValidationError({'wholesale_tiers': msg})
+            tiers.append(tier)
+        tiers.sort(key=lambda t: t['min_qty'])
+        cleaned = []
+        for tier in tiers:
+            prev = cleaned[-1] if cleaned else None
+            if prev and tier['min_qty'] == prev['min_qty']:
+                if strict:
+                    raise serializers.ValidationError({
+                        'wholesale_tiers': f"Deux paliers ont la même quantité ({_fmt_qty(tier['min_qty'])}).",
+                    })
+                continue
+            if prev and tier['unit_price'] >= prev['unit_price']:
+                if strict:
+                    raise serializers.ValidationError({
+                        'wholesale_tiers': (
+                            f"Le prix dès {_fmt_qty(tier['min_qty'])} pièces doit être plus bas "
+                            f"que celui dès {_fmt_qty(prev['min_qty'])} pièces."
+                        ),
+                    })
+                continue
+            cleaned.append(tier)
+        if len(cleaned) > MAX_WHOLESALE_TIERS:
+            if strict:
+                raise serializers.ValidationError({
+                    'wholesale_tiers': f'Au plus {MAX_WHOLESALE_TIERS} prix de gros par produit.',
+                })
+            cleaned = cleaned[:MAX_WHOLESALE_TIERS]
+        return cleaned
+
+    def _tiers_from_legacy(self, attrs, inst, sale):
+        """Ancien format (un seul prix de gros, ex. appli mobile) : remplace le premier palier."""
+        def pick(key, default=None):
+            if key in attrs:
+                return attrs[key]
+            return getattr(inst, key) if inst is not None else default
+
+        dtype = pick('wholesale_discount_type', Product.WholesaleDiscountType.PRICE) or 'price'
+        value = pick('wholesale_price') if dtype == 'price' else pick('wholesale_discount_value')
+        first = build_wholesale_tier(sale, {
+            'min_qty': pick('wholesale_min_qty', Decimal('10')) or Decimal('10'),
+            'type': dtype,
+            'value': value,
+        })
+        if first is None:
+            return []
+        others = inst.wholesale_tier_list()[1:] if inst is not None else []
+        others = [t for t in others if t['min_qty'] > first['min_qty']]
+        return self._clean_tiers([first, *others], sale, strict=False)
+
+    def _apply_tiers(self, attrs, tiers):
+        """Enregistre les paliers et recopie le premier dans les anciens champs (mobile, imports)."""
+        attrs['wholesale_tiers'] = [_tier_to_json(t) for t in tiers]
+        if tiers:
+            first = tiers[0]
+            attrs['wholesale_min_qty'] = first['min_qty']
+            attrs['wholesale_discount_type'] = first['type']
+            attrs['wholesale_discount_value'] = first['value'] if first['type'] != 'price' else None
+            attrs['wholesale_price'] = first['unit_price']
+        else:
+            attrs['wholesale_price'] = None
+            attrs['wholesale_discount_value'] = None
 
     def validate_warehouse(self, warehouse):
         if warehouse is None:

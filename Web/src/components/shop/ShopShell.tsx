@@ -31,7 +31,7 @@ import type { ShopInfo, ShopProduct } from '../../api/shop';
 import SiteFooter from '../SiteFooter';
 import { shopImageUrl } from './utils';
 import {
-  SHOP, SHOP_EASE, safeAlpha, shopPageBackground, shopPrimary, shopSecondary,
+  BRAND, SHOP, SHOP_EASE, safeAlpha, shopPageBackground, shopPrimary, shopSecondary,
 } from './shopTheme';
 import { useReveal } from './useReveal';
 import { useLocale } from '../../locale/useLocale';
@@ -55,6 +55,10 @@ const drift = keyframes`
   0%, 100% { transform: translate(0, 0) scale(1); }
   33% { transform: translate(30px, -20px) scale(1.08); }
   66% { transform: translate(-20px, 16px) scale(.95); }
+`;
+const kenburns = keyframes`
+  0% { transform: scale(1.12) translate3d(0, 0, 0); }
+  100% { transform: scale(1.22) translate3d(-2%, -1.5%, 0); }
 `;
 const pulseDot = keyframes`
   0% { box-shadow: 0 0 0 0 rgba(34,197,94,.55); }
@@ -130,7 +134,7 @@ function AnnouncementBar({ items }: { items: string[] }) {
   return (
     <Box
       sx={{
-        bgcolor: SHOP.ink, color: '#fff', height: 34, overflow: 'hidden', display: 'flex', alignItems: 'center',
+        bgcolor: BRAND, color: '#fff', height: 34, overflow: 'hidden', display: 'flex', alignItems: 'center',
         '&:hover .ab-track': { animationPlayState: 'paused' },
       }}
     >
@@ -164,6 +168,28 @@ function Hero({
     .filter((src) => !broken[src])
     .slice(0, 3);
   const showCover = Boolean(cover) && !coverBroken;
+  const blur = Math.max(0, Math.min(Number(shop.cover_blur ?? 8), 24));
+  const overlay = Math.max(0, Math.min(Number(shop.cover_overlay ?? 45), 85)) / 100;
+  const onPhoto = showCover;
+
+  // Parallaxe douce du fond photo au défilement
+  const bgRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!onPhoto) return undefined;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined;
+    let raf = 0;
+    const apply = () => {
+      raf = 0;
+      const el = bgRef.current;
+      if (!el) return;
+      const y = Math.min(window.scrollY, 600);
+      el.style.transform = `translate3d(0, ${y * 0.18}px, 0)`;
+    };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(apply); };
+    apply();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => { window.removeEventListener('scroll', onScroll); if (raf) cancelAnimationFrame(raf); };
+  }, [onPhoto]);
 
   const goCatalog = () => document.getElementById('catalogue')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
@@ -172,44 +198,123 @@ function Hero({
     categoryCount ? { n: categoryCount, l: categoryCount > 1 ? tr('catégories') : tr('catégorie') } : null,
   ].filter(Boolean) as Array<{ n: number; l: string }>;
 
+  const ink = onPhoto ? '#fff' : SHOP.ink;
+  const muted = onPhoto ? alpha('#fff', 0.84) : SHOP.muted;
+  const glass = {
+    bgcolor: alpha('#fff', 0.14),
+    border: '1px solid',
+    borderColor: alpha('#fff', 0.28),
+    backdropFilter: 'blur(14px) saturate(160%)',
+    WebkitBackdropFilter: 'blur(14px) saturate(160%)',
+  } as const;
+  // Voile : toujours un minimum pour garder le texte lisible, même à 0 %
+  const veil = Math.max(overlay, 0.18);
+
   return (
     <Box
       sx={{
         position: 'relative',
         overflow: 'hidden',
         borderRadius: { xs: '22px', md: '28px' },
-        bgcolor: safeAlpha(primary, 0.07),
-        border: '1px solid',
+        bgcolor: onPhoto ? secondary : safeAlpha(primary, 0.07),
+        border: onPhoto ? 'none' : '1px solid',
         borderColor: safeAlpha(primary, 0.12),
         isolation: 'isolate',
+        minHeight: onPhoto ? { xs: 340, sm: 380, md: 440 } : undefined,
+        display: 'flex',
+        alignItems: 'center',
+        boxShadow: onPhoto ? `0 30px 60px ${alpha(SHOP.ink, 0.18)}` : 'none',
       }}
     >
-      {/* Halos animés */}
-      <Box aria-hidden sx={{ position: 'absolute', inset: 0, zIndex: -1, '@media (prefers-reduced-motion: reduce)': { '& > *': { animation: 'none !important' } } }}>
-        <Box sx={{ position: 'absolute', width: 420, height: 420, borderRadius: '50%', top: -180, right: { xs: -200, md: 80 }, background: safeAlpha(primary, 0.22), filter: 'blur(70px)', animation: `${drift} 16s ease-in-out infinite` }} />
-        <Box sx={{ position: 'absolute', width: 360, height: 360, borderRadius: '50%', bottom: -200, left: -120, background: safeAlpha(secondary, 0.16), filter: 'blur(70px)', animation: `${drift} 20s ease-in-out infinite reverse` }} />
-        <Box
-          sx={{
-            position: 'absolute', inset: 0, opacity: 0.5,
-            backgroundImage: `radial-gradient(${safeAlpha(primary, 0.18)} 1px, transparent 1px)`,
-            backgroundSize: '22px 22px',
-            maskImage: 'linear-gradient(90deg, transparent 0%, #000 60%)',
-          }}
-        />
-      </Box>
+      {onPhoto ? (
+        <Box aria-hidden sx={{ position: 'absolute', inset: 0, zIndex: -1, overflow: 'hidden' }}>
+          {/* Photo de la boutique, floutée, avec zoom lent */}
+          <Box ref={bgRef} sx={{ position: 'absolute', top: '-8%', bottom: '-8%', left: 0, right: 0, willChange: 'transform' }}>
+            <Box
+              component="img"
+              src={cover}
+              alt=""
+              onError={() => setCoverBroken(true)}
+              sx={{
+                position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block',
+                filter: `blur(${blur}px) saturate(${blur ? 1.2 : 1.05})`,
+                transform: 'scale(1.12)',
+                animation: `${kenburns} 28s ease-in-out infinite alternate`,
+                '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+              }}
+            />
+          </Box>
+          {/* Voile sombre directionnel (texte lisible, photo qui respire de l'autre côté) */}
+          <Box
+            sx={{
+              position: 'absolute', inset: 0,
+              background: {
+                xs: `linear-gradient(0deg, ${safeAlpha(secondary, Math.min(veil + 0.3, 0.92))} 0%, ${safeAlpha(secondary, veil)} 55%, ${safeAlpha(secondary, veil * 0.6)} 100%)`,
+                md: `linear-gradient(90deg, ${safeAlpha(secondary, Math.min(veil + 0.22, 0.9))} 0%, ${safeAlpha(secondary, veil)} 45%, ${safeAlpha(secondary, veil * 0.35)} 100%)`,
+              },
+            }}
+          />
+          {/* Teinte de la couleur de la boutique */}
+          <Box
+            sx={{
+              position: 'absolute', width: 520, height: 520, borderRadius: '50%', top: -220, left: -160,
+              background: safeAlpha(primary, 0.45), filter: 'blur(90px)', mixBlendMode: 'soft-light',
+              animation: `${drift} 18s ease-in-out infinite`,
+              '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+            }}
+          />
+          {/* Grain léger pour un rendu « photo » */}
+          <Box
+            sx={{
+              position: 'absolute', inset: 0, opacity: 0.08, mixBlendMode: 'overlay',
+              backgroundImage: `radial-gradient(${alpha('#fff', 0.9)} 0.6px, transparent 0.6px)`,
+              backgroundSize: '3px 3px',
+            }}
+          />
+          <Box sx={{ position: 'absolute', inset: 0, borderRadius: 'inherit', boxShadow: `inset 0 0 0 1px ${alpha('#fff', 0.1)}` }} />
+        </Box>
+      ) : (
+        <Box aria-hidden sx={{ position: 'absolute', inset: 0, zIndex: -1, '@media (prefers-reduced-motion: reduce)': { '& > *': { animation: 'none !important' } } }}>
+          <Box sx={{ position: 'absolute', width: 420, height: 420, borderRadius: '50%', top: -180, right: { xs: -200, md: 80 }, background: safeAlpha(primary, 0.22), filter: 'blur(70px)', animation: `${drift} 16s ease-in-out infinite` }} />
+          <Box sx={{ position: 'absolute', width: 360, height: 360, borderRadius: '50%', bottom: -200, left: -120, background: safeAlpha(secondary, 0.28), filter: 'blur(70px)', animation: `${drift} 20s ease-in-out infinite reverse` }} />
+          <Box
+            sx={{
+              position: 'absolute', inset: 0, opacity: 0.5,
+              backgroundImage: `radial-gradient(${safeAlpha(primary, 0.18)} 1px, transparent 1px)`,
+              backgroundSize: '22px 22px',
+              maskImage: 'linear-gradient(90deg, transparent 0%, #000 60%)',
+            }}
+          />
+        </Box>
+      )}
 
-      <Stack direction={{ xs: 'column', md: 'row' }} alignItems="center" sx={{ px: { xs: 2.25, sm: 4, md: 6 }, py: { xs: 2.75, md: 6 }, gap: { xs: 2.5, md: 6 } }}>
+      <Stack
+        direction={{ xs: 'column', md: 'row' }}
+        alignItems={onPhoto ? { xs: 'stretch', md: 'center' } : 'center'}
+        justifyContent={onPhoto ? { xs: 'flex-end', md: 'space-between' } : undefined}
+        sx={{
+          width: '100%',
+          alignSelf: onPhoto ? 'stretch' : undefined,
+          px: { xs: 2.25, sm: 4, md: 6 },
+          pb: { xs: 2.75, md: 6 },
+          pt: onPhoto ? { xs: 8, md: 6 } : { xs: 2.75, md: 6 },
+          gap: { xs: 2.5, md: 6 },
+        }}
+      >
         {/* Texte */}
-        <Box sx={{ flex: 1, minWidth: 0, width: '100%' }}>
+        <Box sx={{ flex: 1, minWidth: 0, width: '100%', textShadow: onPhoto ? `0 2px 18px ${alpha('#000', 0.35)}` : 'none' }}>
           <Stack direction="row" spacing={1} alignItems="center" sx={{ animation: `${rise} .7s ${SHOP_EASE} both` }}>
             <Stack
               direction="row"
               spacing={0.9}
               alignItems="center"
-              sx={{ px: 1.25, py: 0.5, borderRadius: 999, bgcolor: '#fff', boxShadow: `0 2px 10px ${alpha(SHOP.ink, 0.06)}` }}
+              sx={{
+                px: 1.25, py: 0.5, borderRadius: 999, maxWidth: '100%',
+                ...(onPhoto ? glass : { bgcolor: '#fff', boxShadow: `0 2px 10px ${alpha(SHOP.ink, 0.06)}` }),
+              }}
             >
-              <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: '#22C55E', animation: `${pulseDot} 2s infinite` }} />
-              <Typography noWrap sx={{ fontSize: '0.74rem', fontWeight: 700, color: SHOP.ink }}>
+              <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: '#22C55E', flexShrink: 0, animation: `${pulseDot} 2s infinite` }} />
+              <Typography noWrap sx={{ fontSize: '0.74rem', fontWeight: 700, color: ink, textShadow: 'none' }}>
                 {shop.hours ? `${tr('Ouvert')} · ${shop.hours}` : tr('Commandes en ligne ouvertes')}
               </Typography>
             </Stack>
@@ -219,11 +324,11 @@ function Hero({
             component="h1"
             sx={{
               mt: { xs: 1.5, md: 2.25 },
-              fontSize: { xs: '1.85rem', sm: '2.5rem', md: '3.2rem' },
+              fontSize: onPhoto ? { xs: '1.95rem', sm: '2.6rem', md: '3.4rem' } : { xs: '1.85rem', sm: '2.5rem', md: '3.2rem' },
               lineHeight: 1.04,
               fontWeight: 800,
               letterSpacing: '-0.04em',
-              color: SHOP.ink,
+              color: ink,
               animation: `${rise} .7s ${SHOP_EASE} .08s both`,
               wordBreak: 'break-word',
             }}
@@ -234,7 +339,7 @@ function Hero({
           {description && (
             <Typography
               sx={{
-                mt: { xs: 1, md: 1.5 }, maxWidth: 520, fontSize: { xs: '0.9rem', md: '1.05rem' }, lineHeight: 1.6, color: SHOP.muted,
+                mt: { xs: 1, md: 1.5 }, maxWidth: 520, fontSize: { xs: '0.9rem', md: '1.05rem' }, lineHeight: 1.6, color: muted,
                 display: '-webkit-box', WebkitLineClamp: { xs: 2, md: 3 }, WebkitBoxOrient: 'vertical', overflow: 'hidden',
                 animation: `${rise} .7s ${SHOP_EASE} .16s both`,
               }}
@@ -243,15 +348,15 @@ function Hero({
             </Typography>
           )}
 
-          <Stack direction="row" spacing={1} sx={{ mt: { xs: 2, md: 3.5 }, animation: `${rise} .7s ${SHOP_EASE} .24s both` }}>
+          <Stack direction="row" spacing={1} sx={{ mt: { xs: 2, md: 3.5 }, animation: `${rise} .7s ${SHOP_EASE} .24s both`, textShadow: 'none' }}>
             <ButtonBase
               onClick={goCatalog}
               sx={{
                 height: { xs: 46, md: 50 }, px: { xs: 2, md: 3 }, borderRadius: '14px', gap: 1, fontWeight: 700, fontSize: { xs: '0.88rem', md: '0.92rem' }, whiteSpace: 'nowrap',
                 bgcolor: primary, color: '#fff',
-                boxShadow: `0 12px 26px ${safeAlpha(primary, 0.35)}`,
+                boxShadow: `0 12px 26px ${safeAlpha(primary, onPhoto ? 0.5 : 0.35)}`,
                 transition: `transform .25s ${SHOP_EASE}, box-shadow .25s`,
-                '&:hover': { transform: 'translateY(-2px)', boxShadow: `0 16px 32px ${safeAlpha(primary, 0.42)}` },
+                '&:hover': { transform: 'translateY(-2px)', boxShadow: `0 16px 32px ${safeAlpha(primary, 0.5)}` },
                 '&:hover svg': { transform: 'translateX(3px)' },
                 '& svg': { transition: `transform .25s ${SHOP_EASE}` },
               }}
@@ -267,9 +372,18 @@ function Hero({
                 rel="noopener"
                 sx={{
                   height: { xs: 46, md: 50 }, px: { xs: 1.75, md: 2.5 }, borderRadius: '14px', gap: 1, fontWeight: 700, fontSize: { xs: '0.88rem', md: '0.92rem' }, whiteSpace: 'nowrap',
-                  bgcolor: '#fff', color: SHOP.ink, border: '1px solid', borderColor: SHOP.line,
-                  transition: 'border-color .2s, color .2s',
-                  '&:hover': { borderColor: '#25D366', color: '#128C7E' },
+                  ...(onPhoto
+                    ? {
+                      ...glass,
+                      color: '#fff',
+                      transition: 'background-color .2s, border-color .2s',
+                      '&:hover': { bgcolor: alpha('#fff', 0.24), borderColor: alpha('#fff', 0.5) },
+                    }
+                    : {
+                      bgcolor: '#fff', color: SHOP.ink, border: '1px solid', borderColor: SHOP.line,
+                      transition: 'border-color .2s, color .2s',
+                      '&:hover': { borderColor: '#25D366', color: '#128C7E' },
+                    }),
                 }}
               >
                 <WhatsAppIcon sx={{ fontSize: 20, color: '#25D366' }} />
@@ -283,70 +397,83 @@ function Hero({
             <Stack direction="row" spacing={3} sx={{ display: { xs: 'none', sm: 'flex' }, mt: { xs: 2.75, md: 4 }, animation: `${rise} .7s ${SHOP_EASE} .32s both` }}>
               {stats.map((s) => (
                 <Box key={s.l}>
-                  <Typography sx={{ fontWeight: 800, fontSize: { xs: '1.2rem', md: '1.4rem' }, color: SHOP.ink, letterSpacing: '-0.03em', lineHeight: 1.1 }}>
+                  <Typography sx={{ fontWeight: 800, fontSize: { xs: '1.2rem', md: '1.4rem' }, color: ink, letterSpacing: '-0.03em', lineHeight: 1.1 }}>
                     {s.n}{s.n >= 50 ? '+' : ''}
                   </Typography>
-                  <Typography sx={{ fontSize: '0.75rem', color: SHOP.muted, fontWeight: 600 }}>{s.l}</Typography>
+                  <Typography sx={{ fontSize: '0.75rem', color: muted, fontWeight: 600 }}>{s.l}</Typography>
                 </Box>
               ))}
               <Box>
-                <Typography sx={{ fontWeight: 800, fontSize: { xs: '1.2rem', md: '1.4rem' }, color: SHOP.ink, letterSpacing: '-0.03em', lineHeight: 1.1 }}>24h</Typography>
-                <Typography sx={{ fontSize: '0.75rem', color: SHOP.muted, fontWeight: 600 }}>{tr('pour commander')}</Typography>
+                <Typography sx={{ fontWeight: 800, fontSize: { xs: '1.2rem', md: '1.4rem' }, color: ink, letterSpacing: '-0.03em', lineHeight: 1.1 }}>24h</Typography>
+                <Typography sx={{ fontSize: '0.75rem', color: muted, fontWeight: 600 }}>{tr('pour commander')}</Typography>
               </Box>
             </Stack>
           )}
         </Box>
 
         {/* Visuel */}
-        <Box sx={{ display: { xs: showCover ? 'block' : 'none', md: 'block' }, width: { xs: '100%', md: 440 }, flexShrink: 0, animation: `${rise} .9s ${SHOP_EASE} .2s both` }}>
-          {showCover ? (
-            <Box sx={{ position: 'relative' }}>
+        {onPhoto ? (
+          blur >= 2 ? (
+            // Fond flou + la même photo nette, en vignette « verre »
+            <Box sx={{ display: { xs: 'none', md: 'block' }, width: 400, flexShrink: 0, position: 'relative', animation: `${rise} .9s ${SHOP_EASE} .2s both` }}>
               <Box
-                component="img"
-                src={cover}
-                onError={() => setCoverBroken(true)}
-                alt=""
-                sx={{ width: '100%', aspectRatio: { xs: '16 / 9', md: '5 / 4' }, objectFit: 'cover', borderRadius: '22px', display: 'block', boxShadow: `0 30px 60px ${alpha(SHOP.ink, 0.18)}` }}
-              />
-              <FloatingCard primary={primary} sx={{ left: { xs: 12, md: -28 }, bottom: { xs: 12, md: 28 } }} />
-            </Box>
-          ) : pics.length > 0 ? (
-            <Box sx={{ position: 'relative', height: 360 }}>
-              {pics.map((src, i) => {
-                const pos = [
-                  { top: 0, right: 30, width: 230, r: '4deg', d: '0s' },
-                  { top: 110, left: 0, width: 200, r: '-6deg', d: '1.2s' },
-                  { bottom: 0, right: 0, width: 170, r: '8deg', d: '2.1s' },
-                ][i];
-                return (
-                  <Box
-                    key={src}
-                    sx={{
-                      position: 'absolute', ...pos, aspectRatio: '1', borderRadius: '24px', overflow: 'hidden', bgcolor: '#fff', p: 0.75,
-                      boxShadow: `0 24px 50px ${alpha(SHOP.ink, 0.16)}`,
-                      '--r': pos.r,
-                      animation: `${float} 6s ease-in-out ${pos.d} infinite`,
-                      transform: `rotate(${pos.r})`,
-                    }}
-                  >
-                    <Box component="img" src={src} alt="" onError={() => setBroken((b) => ({ ...b, [src]: true }))} sx={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '18px', display: 'block' }} />
-                  </Box>
-                );
-              })}
-              <FloatingCard primary={primary} sx={{ left: 40, bottom: 20 }} />
+                sx={{
+                  p: 1, borderRadius: '26px', ...glass,
+                  boxShadow: `0 30px 70px ${alpha('#000', 0.35)}`,
+                  transform: 'rotate(2deg)',
+                  transition: `transform .5s ${SHOP_EASE}`,
+                  '&:hover': { transform: 'rotate(0deg) scale(1.02)' },
+                }}
+              >
+                <Box component="img" src={cover} alt={shop.name} sx={{ width: '100%', aspectRatio: '5 / 4', objectFit: 'cover', borderRadius: '19px', display: 'block' }} />
+              </Box>
+              <FloatingCard primary={primary} sx={{ left: -28, bottom: 28 }} />
             </Box>
           ) : (
-            <Box sx={{ position: 'relative', height: 320, display: 'grid', placeItems: 'center' }}>
-              {[300, 230, 160].map((s, i) => (
-                <Box key={s} sx={{ position: 'absolute', width: s, height: s, borderRadius: '50%', border: '1px solid', borderColor: safeAlpha(primary, 0.15 + i * 0.08), animation: `${float} ${7 + i}s ease-in-out infinite` }} />
-              ))}
-              <Avatar src={logo} sx={{ width: 120, height: 120, bgcolor: primary, fontSize: '2.8rem', fontWeight: 800, boxShadow: `0 24px 50px ${safeAlpha(primary, 0.35)}` }}>
-                {shop.name.charAt(0).toUpperCase()}
-              </Avatar>
-              <FloatingCard primary={primary} sx={{ right: 10, bottom: 40 }} />
+            <Box sx={{ display: { xs: 'none', md: 'block' }, position: 'relative', width: 260, height: 70, flexShrink: 0, alignSelf: 'flex-end' }}>
+              <FloatingCard primary={primary} sx={{ right: 0, bottom: 0 }} />
             </Box>
-          )}
-        </Box>
+          )
+        ) : (
+          <Box sx={{ display: { xs: 'none', md: 'block' }, width: 440, flexShrink: 0, animation: `${rise} .9s ${SHOP_EASE} .2s both` }}>
+            {pics.length > 0 ? (
+              <Box sx={{ position: 'relative', height: 360 }}>
+                {pics.map((src, i) => {
+                  const pos = [
+                    { top: 0, right: 30, width: 230, r: '4deg', d: '0s' },
+                    { top: 110, left: 0, width: 200, r: '-6deg', d: '1.2s' },
+                    { bottom: 0, right: 0, width: 170, r: '8deg', d: '2.1s' },
+                  ][i];
+                  return (
+                    <Box
+                      key={src}
+                      sx={{
+                        position: 'absolute', ...pos, aspectRatio: '1', borderRadius: '24px', overflow: 'hidden', bgcolor: '#fff', p: 0.75,
+                        boxShadow: `0 24px 50px ${alpha(SHOP.ink, 0.16)}`,
+                        '--r': pos.r,
+                        animation: `${float} 6s ease-in-out ${pos.d} infinite`,
+                        transform: `rotate(${pos.r})`,
+                      }}
+                    >
+                      <Box component="img" src={src} alt="" onError={() => setBroken((b) => ({ ...b, [src]: true }))} sx={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '18px', display: 'block' }} />
+                    </Box>
+                  );
+                })}
+                <FloatingCard primary={primary} sx={{ left: 40, bottom: 20 }} />
+              </Box>
+            ) : (
+              <Box sx={{ position: 'relative', height: 320, display: 'grid', placeItems: 'center' }}>
+                {[300, 230, 160].map((sz, i) => (
+                  <Box key={sz} sx={{ position: 'absolute', width: sz, height: sz, borderRadius: '50%', border: '1px solid', borderColor: safeAlpha(primary, 0.15 + i * 0.08), animation: `${float} ${7 + i}s ease-in-out infinite` }} />
+                ))}
+                <Avatar src={logo} sx={{ width: 120, height: 120, bgcolor: primary, fontSize: '2.8rem', fontWeight: 800, boxShadow: `0 24px 50px ${safeAlpha(primary, 0.35)}` }}>
+                  {shop.name.charAt(0).toUpperCase()}
+                </Avatar>
+                <FloatingCard primary={primary} sx={{ right: 10, bottom: 40 }} />
+              </Box>
+            )}
+          </Box>
+        )}
       </Stack>
     </Box>
   );
@@ -445,6 +572,13 @@ export default function ShopShell({
     prevCount.current = cartCount;
   }, [cartCount]);
 
+  // Couleur secondaire accessible partout, y compris dans les fenêtres (portails)
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--shop-brand', secondary);
+    return () => { root.style.removeProperty('--shop-brand'); };
+  }, [secondary]);
+
   const whatsappHref = shop.whatsapp ? `https://wa.me/${shop.whatsapp.replace(/\D/g, '')}` : null;
 
   const announcements = [
@@ -466,7 +600,13 @@ export default function ShopShell({
   } as const;
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', ...shopPageBackground() }}>
+    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', position: 'relative', isolation: 'isolate', ...shopPageBackground() }}>
+      {/* Fond vivant : halos aux couleurs de la boutique qui dérivent lentement */}
+      <Box aria-hidden sx={{ position: 'fixed', inset: 0, zIndex: -1, overflow: 'hidden', pointerEvents: 'none' }}>
+        <Box sx={{ position: 'absolute', width: { xs: 340, md: 620 }, height: { xs: 340, md: 620 }, borderRadius: '50%', top: '18%', left: { xs: -180, md: -220 }, background: safeAlpha(primary, 0.13), filter: 'blur(90px)', animation: `${drift} 24s ease-in-out infinite` }} />
+        <Box sx={{ position: 'absolute', width: { xs: 300, md: 560 }, height: { xs: 300, md: 560 }, borderRadius: '50%', top: '55%', right: { xs: -160, md: -200 }, background: safeAlpha(secondary, 0.12), filter: 'blur(90px)', animation: `${drift} 30s ease-in-out infinite reverse` }} />
+        <Box sx={{ position: 'absolute', inset: 0, opacity: 0.5, backgroundImage: `radial-gradient(${alpha(SHOP.ink, 0.05)} 1px, transparent 1.2px)`, backgroundSize: '22px 22px' }} />
+      </Box>
       <AnnouncementBar items={announcements} />
 
       {/* En-tête collant */}
@@ -533,7 +673,7 @@ export default function ShopShell({
                 aria-label={tr('Ouvrir le panier')}
                 sx={{
                   height: 44, borderRadius: '13px', px: { xs: 1.25, md: 1.75 }, gap: 1, ml: 0.5,
-                  bgcolor: SHOP.ink, color: '#fff', fontWeight: 700, fontSize: '0.85rem',
+                  bgcolor: BRAND, color: '#fff', fontWeight: 700, fontSize: '0.85rem',
                   transition: `transform .2s ${SHOP_EASE}, background-color .2s`,
                   '&:hover': { bgcolor: primary },
                   '&:active': { transform: 'scale(.95)' },
@@ -546,7 +686,7 @@ export default function ShopShell({
                   sx={{
                     '& .MuiBadge-badge': {
                       bgcolor: primary, color: '#fff', fontWeight: 800, fontSize: '0.66rem', minWidth: 18, height: 18,
-                      border: `2px solid ${SHOP.ink}`,
+                      border: `2px solid ${secondary}`,
                       animation: bumpKey ? `${bump} .45s ${SHOP_EASE}` : 'none',
                     },
                   }}

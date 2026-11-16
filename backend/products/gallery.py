@@ -1,4 +1,4 @@
-"""Galerie produit : 1 image principale + jusqu'à 4 secondaires (5 max)."""
+"""Galerie produit : 1 image principale + jusqu'à 9 secondaires (10 max)."""
 
 from .models import MAX_PRODUCT_IMAGES, ProductImage
 
@@ -46,7 +46,7 @@ def add_gallery_image(product, image_file):
     count = product.gallery.count()
     if count >= MAX_PRODUCT_IMAGES:
         raise ValueError(
-            'Vous pouvez ajouter au plus 5 images par produit.'
+            f'Vous pouvez ajouter au plus {MAX_PRODUCT_IMAGES} images par produit.'
         )
     item = ProductImage.objects.create(
         product=product, image=image_file, position=count,

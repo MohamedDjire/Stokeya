@@ -199,6 +199,10 @@ export function getApiErrorMessage(error: unknown, fallback = 'Une erreur est su
     if (axios.isCancel(err) || (err as { code?: string }).code === 'ERR_CANCELED') {
       return '';
     }
+    const code = (err as { code?: string }).code;
+    if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') {
+      return 'Le serveur met trop de temps à répondre. Réessayez dans un instant.';
+    }
     return 'Impossible de joindre le serveur. Vérifiez votre connexion.';
   }
   if (typeof data === 'string') {

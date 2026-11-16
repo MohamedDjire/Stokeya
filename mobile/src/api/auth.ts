@@ -105,6 +105,7 @@ export interface Product {
   wholesale_min_qty?: string | number | null;
   wholesale_discount_type?: 'price' | 'percent' | 'amount';
   wholesale_discount_value?: string | null;
+  wholesale_tiers?: Array<{ min_qty: string | number; type: string; value: string | number; unit_price?: string | number }>;
   tax_rate: string;
   min_stock: string;
   max_stock: string | null;

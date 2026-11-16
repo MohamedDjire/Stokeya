@@ -567,6 +567,9 @@ def execute_batch(*, batch, user, max_new=None, duplicate_policy=None):
                     existing.min_stock = min_stock
                     if wholesale is not None:
                         existing.wholesale_price = wholesale
+                        existing.wholesale_discount_type = Product.WholesaleDiscountType.PRICE
+                        existing.wholesale_discount_value = None
+                        existing.wholesale_tiers = []
                     if sku:
                         existing.sku = sku
                     existing.save()
@@ -751,6 +754,9 @@ def execute_from_rows(*, batch, user, rows, max_new=None):
                     existing.min_stock = min_stock
                     if wholesale is not None:
                         existing.wholesale_price = wholesale
+                        existing.wholesale_discount_type = Product.WholesaleDiscountType.PRICE
+                        existing.wholesale_discount_value = None
+                        existing.wholesale_tiers = []
                     if sku:
                         existing.sku = sku
                     existing.save()

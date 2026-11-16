@@ -1,4 +1,4 @@
-import { alpha } from '@mui/material/styles';
+import { alpha, darken, getContrastRatio } from '@mui/material/styles';
 
 /** Palette boutique — base neutre, la couleur du vendeur sert d'accent. */
 export const SHOP = {
@@ -21,12 +21,39 @@ export const SHOP = {
 
 export const SHOP_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
-export function shopPrimary(custom?: string | null) {
-  return custom || SHOP.primary;
+/**
+ * Assombrit progressivement une couleur jusqu'à ce qu'un texte blanc y soit lisible.
+ * Le vendeur peut choisir n'importe quelle couleur (même jaune clair) sans casser la boutique.
+ */
+function readableUnderWhiteText(color: string, minRatio: number, fallback: string) {
+  try {
+    let c = color;
+    for (let i = 0; i < 12 && getContrastRatio(c, '#fff') < minRatio; i++) c = darken(c, 0.12);
+    return c;
+  } catch {
+    return fallback;
+  }
 }
 
+/** Couleur principale du vendeur : boutons, prix, badges, onglets (texte blanc lisible). */
+export function shopPrimary(custom?: string | null) {
+  return readableUnderWhiteText(custom || SHOP.primary, 3, SHOP.primary);
+}
+
+/** Couleur secondaire du vendeur : surfaces sombres (bandeau, panier, voile photo…). */
 export function shopSecondary(custom?: string | null) {
-  return custom || SHOP.navy;
+  return readableUnderWhiteText(custom || SHOP.navy, 4.5, SHOP.navy);
+}
+
+/**
+ * Couleur secondaire exposée en variable CSS sur <html> par ShopShell,
+ * pour l'atteindre aussi dans les fenêtres (panier, fiche produit) rendues hors de la page.
+ */
+export const BRAND = 'var(--shop-brand, #0F1B24)';
+
+/** BRAND avec transparence (équivalent d'alpha() pour une variable CSS). */
+export function brandAlpha(opacity: number) {
+  return `color-mix(in srgb, ${BRAND} ${Math.round(opacity * 100)}%, transparent)`;
 }
 
 export function shopHeroGradient(primary: string, secondary: string) {

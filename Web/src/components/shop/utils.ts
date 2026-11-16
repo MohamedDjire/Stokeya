@@ -1,6 +1,7 @@
 import type { ShopInfo, ShopProduct } from '../../api/shop';
 import { shopProductShareUrl } from '../../api/shop';
 import { mediaUrl } from '../../utils/media';
+import { priceForQty, wholesaleTiers, type WholesaleTier } from '../../utils/pricing';
 
 /** Ouvre le menu de partage natif (WhatsApp, etc.) ; sinon copie le lien. */
 export async function shareShopProduct(
@@ -33,13 +34,18 @@ export function shopImageUrl(image: string | null | undefined): string | undefin
   return mediaUrl(image);
 }
 
-export function unitPrice(p: ShopProduct, qty: number): number {
-  const wholesale = Number(p.wholesale_price || 0);
+/** Paliers de gros utiles (moins chers que le prix de détail), triés par quantité. */
+export function shopTiers(p: ShopProduct): WholesaleTier[] {
   const retail = Number(p.price || 0);
-  const minQty = Number(p.wholesale_min_qty || 10);
-  if (wholesale > 0 && qty >= minQty) return wholesale;
-  return retail;
+  return wholesaleTiers(p).filter((t) => !retail || t.unit_price < retail);
 }
+
+export function unitPrice(p: ShopProduct, qty: number): number {
+  return priceForQty(Number(p.price || 0), shopTiers(p), qty);
+}
+
+/** Délai du défilement automatique des photos produit. */
+export const GALLERY_AUTOPLAY_MS = 3000;
 
 export type ShopPaymentChoice = 'cod' | 'wave' | 'orange_money';
 

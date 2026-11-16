@@ -11,8 +11,10 @@ export function mediaUrl(path: string | null | undefined): string | undefined {
     const origin = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
     url = `${origin}${url.startsWith('/') ? '' : '/'}${url}`;
   }
-  // Force HTTPS (évite le mixed content si l’API renvoie http://)
-  if (url.startsWith('http://')) {
+  // Passe en HTTPS seulement si la page l’est (évite le mixed content en production)
+  // — en local (http://localhost), forcer HTTPS cassait toutes les images.
+  const pageIsHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  if (pageIsHttps && url.startsWith('http://')) {
     url = `https://${url.slice('http://'.length)}`;
   }
   if (url.startsWith('blob:')) return url;

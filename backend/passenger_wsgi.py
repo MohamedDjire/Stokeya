@@ -17,4 +17,4 @@ try:
 except Exception:
     pass
 # Touch this file after each upload so Passenger reloads the API.
-# Reload: shop orders full page, time, untreated bold, renewal notif.
+# Reload: boutique vitrine cartes, shell, shop page.

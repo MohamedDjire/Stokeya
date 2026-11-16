@@ -270,7 +270,7 @@ export default function ProductEditScreen({ navigation, route }: Props) {
         >
           {imageSlots.length ? `Ajouter une image (${imageSlots.length}/5)` : 'Ajouter une image'}
         </Button>
-        <Text style={styles.hint}>Jusqu’à 5 photos. Touchez une miniature pour la mettre en principale. Appui long pour retirer.</Text>
+        <Text style={styles.hint}>Jusqu’à 10 photos. Touchez une miniature pour la mettre en principale. Appui long pour retirer.</Text>
       </View>
 
       <TextInput label="Nom" mode="outlined" style={styles.input} value={form.name} onChangeText={(v) => setForm({ ...form, name: v })} />

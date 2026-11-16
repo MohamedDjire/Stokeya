@@ -31,6 +31,7 @@ import {
   type CheckoutForm,
 } from '../components/shop/ShopCartDialogs';
 import { unitPrice, availablePaymentMethods } from '../components/shop/utils';
+import { shopPrimary } from '../components/shop/shopTheme';
 import { useLocale } from '../locale/useLocale';
 
 const checkoutEmpty: CheckoutForm = {
@@ -87,7 +88,7 @@ export default function ShopPage() {
   const [toast, setToast] = useState<string | null>(null);
   const filtersTouched = useRef(false);
 
-  const primary = shop?.primary_color || '#0E8A9A';
+  const primary = shopPrimary(shop?.primary_color);
 
   useEffect(() => {
     setLoading(true);
@@ -400,6 +401,8 @@ export default function ShopPage() {
             onQtyChange={(id, qty) => setQtys((q) => ({ ...q, [id]: qty }))}
             onAddToCart={addToCart}
             onOpenProduct={openProduct}
+            cartQtys={cart}
+            onSetCartQty={setCartQty}
             loading={catalogLoading}
             search={search}
           />

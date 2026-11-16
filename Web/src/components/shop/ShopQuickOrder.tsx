@@ -94,7 +94,7 @@ export default function ShopQuickOrder({
                 </Button>
               </Stack>
               <Typography variant="caption" color="text.secondary" sx={{ mt: 1.5, display: 'block' }}>
-                {tr('Appuyez sur Entrée pour ajouter rapidement · Prix de gros appliqué automatiquement à partir de 10 unités')}
+                {tr('Appuyez sur Entrée pour ajouter rapidement · Prix de gros appliqué automatiquement selon la quantité')}
               </Typography>
             </Box>
 

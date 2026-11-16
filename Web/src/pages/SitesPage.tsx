@@ -12,23 +12,18 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  IconButton,
-  InputAdornment,
   MenuItem,
   Stack,
   Tab,
   Tabs,
   TextField,
-  Tooltip,
   Typography,
 } from '@mui/material';
 import { DataGrid, type GridColDef } from '@mui/x-data-grid';
 import AddIcon from '@mui/icons-material/Add';
-import ContentCopyIcon from '@mui/icons-material/ContentCopyOutlined';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import WhatsAppIcon from '@mui/icons-material/WhatsApp';
 import PageHeader from '../components/PageHeader';
 import ImportFromMainDialog from '../components/ImportFromMainDialog';
+import OnlineShopSettings from '../components/shop/OnlineShopSettings';
 import {
   createBranch,
   createLocation,
@@ -39,7 +34,6 @@ import {
   fetchWarehousesCrud,
   updateBranch,
   updateLocation,
-  updateOnlineShop,
   updateWarehouse,
   type Branch,
   type Location,
@@ -85,12 +79,6 @@ const warehouseEmpty = {
 };
 const locationEmpty = { code: '', name: '', warehouse: '' as number | '', is_active: true };
 
-function absoluteShopLink(path?: string) {
-  if (!path) return '';
-  if (path.startsWith('http')) return path;
-  return `${window.location.origin}${path}`;
-}
-
 type SiteTabKey = 'main' | 'pos' | 'warehouses' | 'online' | 'locations';
 
 export default function SitesPage() {
@@ -105,7 +93,6 @@ export default function SitesPage() {
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
   const [onlineShop, setOnlineShop] = useState<OnlineShop | null>(null);
-  const [shopForm, setShopForm] = useState<Partial<OnlineShop>>({});
   const [loading, setLoading] = useState(true);
   const [warehouseFilter, setWarehouseFilter] = useState<number | ''>('');
 
@@ -118,7 +105,6 @@ export default function SitesPage() {
   const [locationForm, setLocationForm] = useState(locationEmpty);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importWarehouse, setImportWarehouse] = useState<Warehouse | null>(null);
 
@@ -160,10 +146,7 @@ export default function SitesPage() {
   const loadLocations = useCallback((wid?: number) => {
     fetchLocations(wid || undefined).then(setLocations);
   }, []);
-  const loadShop = useCallback(() => fetchOnlineShop().then((s) => {
-    setOnlineShop(s);
-    setShopForm(s);
-  }).catch(() => undefined), []);
+  const loadShop = useCallback(() => fetchOnlineShop().then(setOnlineShop).catch(() => undefined), []);
 
   const loadAll = useCallback(() => {
     setLoading(true);
@@ -299,7 +282,7 @@ export default function SitesPage() {
         else await createWarehouse(payload);
         await loadWarehouses();
       } else if (tabKey === 'online') {
-        // handled by saveShop
+        // géré par OnlineShopSettings
       } else {
         if (!locationForm.code || !locationForm.name || !locationForm.warehouse) {
           setError(tr('Code, nom et entrepôt sont obligatoires.'));
@@ -316,65 +299,6 @@ export default function SitesPage() {
     } finally {
       setSaving(false);
     }
-  };
-
-  const saveShop = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      const updated = await updateOnlineShop({
-        enabled: shopForm.enabled,
-        name: shopForm.name,
-        description: shopForm.description,
-        primary_color: shopForm.primary_color,
-        secondary_color: shopForm.secondary_color,
-        phone: shopForm.phone,
-        whatsapp: shopForm.whatsapp,
-        address: shopForm.address,
-        maps_url: shopForm.maps_url,
-        hours: shopForm.hours,
-        social_facebook: shopForm.social_facebook,
-        social_instagram: shopForm.social_instagram,
-        social_tiktok: shopForm.social_tiktok,
-        terms_of_sale: shopForm.terms_of_sale,
-        return_policy: shopForm.return_policy,
-        show_prices: shopForm.show_prices,
-        show_stock: shopForm.show_stock,
-        payment_timing: shopForm.payment_timing,
-        wave_number: shopForm.wave_number,
-        orange_money_number: shopForm.orange_money_number,
-        accept_cod: shopForm.accept_cod,
-        accept_wave: shopForm.accept_wave,
-        accept_orange_money: shopForm.accept_orange_money,
-      });
-      setOnlineShop(updated);
-      setShopForm(updated);
-    } catch (err) {
-      setError(getApiErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const copyLink = (path?: string) => {
-    const link = absoluteShopLink(path);
-    if (!link) return;
-    navigator.clipboard.writeText(link);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-
-  const openShop = (path?: string) => {
-    const link = absoluteShopLink(path);
-    if (!link) return;
-    window.open(link, '_blank', 'noopener,noreferrer');
-  };
-
-  const whatsappShare = () => {
-    const link = absoluteShopLink(onlineShop?.shop_url);
-    const phone = (onlineShop?.whatsapp || '').replace(/\D/g, '');
-    const text = encodeURIComponent(`${tr('Découvrez notre boutique :')} ${link}`);
-    window.open(phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`, '_blank');
   };
 
   const posColumns: GridColDef<Branch>[] = [
@@ -445,7 +369,6 @@ export default function SitesPage() {
         ) : undefined}
       />
 
-      {error && tabKey === 'online' && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{error}</Alert>}
 
       {!canMultiBranch && (
         <Alert severity="info" sx={{ mb: 2 }} action={
@@ -532,104 +455,10 @@ export default function SitesPage() {
         </Box>
       )}
 
-      {tabKey === 'online' && canOnlineShop && onlineShop && (
-        <Card sx={{ p: 3 }}>
-          <Stack spacing={2}>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="flex-start">
-              <Box sx={{ flex: 1 }}>
-                <Typography variant="subtitle2" gutterBottom>{tr('Lien permanent')}</Typography>
-                <TextField
-                  fullWidth size="small"
-                  value={absoluteShopLink(onlineShop.shop_url)}
-                  InputProps={{
-                    readOnly: true,
-                    endAdornment: (
-                      <InputAdornment position="end">
-                        <Tooltip title={tr('Ouvrir la boutique')}>
-                          <IconButton onClick={() => openShop(onlineShop.shop_url)} aria-label={tr('Ouvrir la boutique')}>
-                            <OpenInNewIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip title={copied ? tr('Copié !') : tr('Copier')}>
-                          <IconButton onClick={() => copyLink(onlineShop.shop_url)}><ContentCopyIcon fontSize="small" /></IconButton>
-                        </Tooltip>
-                      </InputAdornment>
-                    ),
-                  }}
-                />
-                <Typography variant="caption" color="text.secondary">
-                  {tr('Court :')} {absoluteShopLink(onlineShop.short_url)}
-                </Typography>
-              </Box>
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                <Button
-                  variant="contained"
-                  startIcon={<OpenInNewIcon />}
-                  onClick={() => openShop(onlineShop.shop_url)}
-                >
-                  {tr('Ouvrir la boutique')}
-                </Button>
-                <Button variant="outlined" startIcon={<ContentCopyIcon />} onClick={() => copyLink(onlineShop.shop_url)}>{tr('Copier')}</Button>
-                <Button variant="contained" color="success" startIcon={<WhatsAppIcon />} onClick={whatsappShare}>WhatsApp</Button>
-              </Stack>
-            </Stack>
-
-            <FormControlLabel
-              control={<Checkbox checked={!!shopForm.enabled} onChange={(e) => setShopForm({ ...shopForm, enabled: e.target.checked })} />}
-              label={tr('Boutique en ligne activée')}
-            />
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-              <TextField label={tr('Nom affiché')} value={shopForm.name || ''} onChange={(e) => setShopForm({ ...shopForm, name: e.target.value })} fullWidth />
-              <TextField label={tr('Couleur principale')} type="color" value={shopForm.primary_color || '#0E8A9A'} onChange={(e) => setShopForm({ ...shopForm, primary_color: e.target.value })} sx={{ width: 160 }} InputLabelProps={{ shrink: true }} />
-              <TextField label={tr('Couleur secondaire')} type="color" value={shopForm.secondary_color || '#0B2A3A'} onChange={(e) => setShopForm({ ...shopForm, secondary_color: e.target.value })} sx={{ width: 160 }} InputLabelProps={{ shrink: true }} />
-            </Stack>
-            <TextField label={tr('Description')} value={shopForm.description || ''} onChange={(e) => setShopForm({ ...shopForm, description: e.target.value })} fullWidth multiline rows={2} />
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-              <TextField label={tr('Téléphone')} value={shopForm.phone || ''} onChange={(e) => setShopForm({ ...shopForm, phone: e.target.value })} fullWidth />
-              <TextField label="WhatsApp" value={shopForm.whatsapp || ''} onChange={(e) => setShopForm({ ...shopForm, whatsapp: e.target.value })} fullWidth />
-              <TextField label={tr('Horaires')} value={shopForm.hours || ''} onChange={(e) => setShopForm({ ...shopForm, hours: e.target.value })} fullWidth />
-            </Stack>
-            <TextField label={tr('Adresse')} value={shopForm.address || ''} onChange={(e) => setShopForm({ ...shopForm, address: e.target.value })} fullWidth />
-            <TextField label={tr('Lien Google Maps')} value={shopForm.maps_url || ''} onChange={(e) => setShopForm({ ...shopForm, maps_url: e.target.value })} fullWidth />
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-              <TextField label="Facebook" value={shopForm.social_facebook || ''} onChange={(e) => setShopForm({ ...shopForm, social_facebook: e.target.value })} fullWidth />
-              <TextField label="Instagram" value={shopForm.social_instagram || ''} onChange={(e) => setShopForm({ ...shopForm, social_instagram: e.target.value })} fullWidth />
-              <TextField label="TikTok" value={shopForm.social_tiktok || ''} onChange={(e) => setShopForm({ ...shopForm, social_tiktok: e.target.value })} fullWidth />
-            </Stack>
-            <TextField label={tr('Conditions de vente')} value={shopForm.terms_of_sale || ''} onChange={(e) => setShopForm({ ...shopForm, terms_of_sale: e.target.value })} fullWidth multiline rows={2} />
-            <TextField label={tr('Politique de retour')} value={shopForm.return_policy || ''} onChange={(e) => setShopForm({ ...shopForm, return_policy: e.target.value })} fullWidth multiline rows={2} />
-            <Stack direction="row" spacing={2}>
-              <FormControlLabel control={<Checkbox checked={!!shopForm.show_prices} onChange={(e) => setShopForm({ ...shopForm, show_prices: e.target.checked })} />} label={tr('Afficher les prix')} />
-              <FormControlLabel control={<Checkbox checked={!!shopForm.show_stock} onChange={(e) => setShopForm({ ...shopForm, show_stock: e.target.checked })} />} label={tr('Afficher le stock')} />
-            </Stack>
-
-            <Typography variant="subtitle2" sx={{ pt: 1 }}>{tr('Paiement clients')}</Typography>
-            <TextField
-              select label={tr('Moment du paiement')} value={shopForm.payment_timing || 'on_delivery'}
-              onChange={(e) => setShopForm({ ...shopForm, payment_timing: e.target.value as OnlineShop['payment_timing'] })}
-              fullWidth
-            >
-              <MenuItem value="on_delivery">{tr('À la livraison')}</MenuItem>
-              <MenuItem value="before_delivery">{tr('Avant la livraison')}</MenuItem>
-              <MenuItem value="both">{tr('Les deux (choix du client)')}</MenuItem>
-            </TextField>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-              <TextField label={tr('Numéro Wave')} value={shopForm.wave_number || ''} onChange={(e) => setShopForm({ ...shopForm, wave_number: e.target.value })} fullWidth />
-              <TextField label={tr('Numéro Orange Money')} value={shopForm.orange_money_number || ''} onChange={(e) => setShopForm({ ...shopForm, orange_money_number: e.target.value })} fullWidth />
-            </Stack>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <FormControlLabel control={<Checkbox checked={shopForm.accept_cod !== false} onChange={(e) => setShopForm({ ...shopForm, accept_cod: e.target.checked })} />} label={tr('Paiement à la livraison')} />
-              <FormControlLabel control={<Checkbox checked={shopForm.accept_wave !== false} onChange={(e) => setShopForm({ ...shopForm, accept_wave: e.target.checked })} />} label={tr('Accepter Wave')} />
-              <FormControlLabel control={<Checkbox checked={shopForm.accept_orange_money !== false} onChange={(e) => setShopForm({ ...shopForm, accept_orange_money: e.target.checked })} />} label={tr('Accepter Orange Money')} />
-            </Stack>
-            <Typography variant="caption" color="text.secondary">
-              {tr('Les clients paient directement sur vos numéros. Préparation :')} {onlineShop.fulfillment_branch_name}.
-            </Typography>
-            <Button variant="contained" onClick={saveShop} disabled={saving} sx={{ alignSelf: 'flex-start' }}>
-              {tr('Enregistrer la boutique')}
-            </Button>
-          </Stack>
-        </Card>
+      {canOnlineShop && onlineShop && (
+        <Box sx={{ display: tabKey === 'online' ? 'block' : 'none' }}>
+          <OnlineShopSettings key={onlineShop.id} shop={onlineShop} onShopChange={setOnlineShop} />
+        </Box>
       )}
 
       {tabKey === 'locations' && (

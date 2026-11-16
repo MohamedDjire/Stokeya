@@ -143,6 +143,13 @@ export interface Product {
   wholesale_min_qty?: string | number | null;
   wholesale_discount_type?: 'price' | 'percent' | 'amount';
   wholesale_discount_value?: string | null;
+  /** Paliers de prix de gros (5 max), triés par quantité. */
+  wholesale_tiers?: Array<{
+    min_qty: string | number;
+    type: 'price' | 'percent' | 'amount';
+    value: string | number;
+    unit_price?: string | number;
+  }>;
   packaging?: string;
   attributes?: ProductAttribute[];
   tax_rate: string;

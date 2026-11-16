@@ -96,6 +96,7 @@ export default function POSScreen() {
           sale_price: p.sale_price,
           wholesale_price: p.wholesale_price,
           wholesale_min_qty: p.wholesale_min_qty,
+          wholesale_tiers: p.wholesale_tiers,
           image: p.image,
           barcodes: p.barcodes,
           total_stock: p.total_stock,

@@ -45,7 +45,7 @@ type Props = NativeStackScreenProps<AppStackParamList, 'ProductCreate'>;
 const LAST_UNIT_KEY = 'stokeya_last_unit_name';
 const LAST_BRAND_KEY = 'stokeya_last_brand_name';
 const LAST_CATEGORY_KEY = 'stokeya_last_category_name';
-const MAX_IMAGES = 5;
+const MAX_IMAGES = 10;
 
 const emptyForm = {
   name: '',

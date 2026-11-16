@@ -28,6 +28,10 @@ export interface ShopInfo {
   accept_orange_money?: boolean;
   logo?: string | null;
   cover_image?: string | null;
+  /** Flou de la photo de couverture (px, 0-24). */
+  cover_blur?: number;
+  /** Assombrissement de la photo de couverture (%, 0-85). */
+  cover_overlay?: number;
   primary_color?: string;
   secondary_color?: string;
   company_name?: string;
@@ -52,6 +56,8 @@ export interface ShopProduct {
   price: string | null;
   wholesale_price: string | null;
   wholesale_min_qty?: number | string | null;
+  /** Paliers de gros triés par quantité (5 max). */
+  wholesale_tiers?: Array<{ min_qty: number; unit_price: number }>;
   tax_rate?: string;
   stock_available: number | null;
   min_stock?: number | null;
@@ -210,6 +216,12 @@ function normalizeProduct(p: Record<string, unknown>): ShopProduct {
     price: p.sale_price != null ? String(p.sale_price) : (p.price != null ? String(p.price) : null),
     wholesale_price: p.wholesale_price != null ? String(p.wholesale_price) : null,
     wholesale_min_qty: p.wholesale_min_qty != null ? Number(p.wholesale_min_qty) : 10,
+    wholesale_tiers: Array.isArray(p.wholesale_tiers)
+      ? (p.wholesale_tiers as Array<{ min_qty?: unknown; unit_price?: unknown }>)
+          .map((t) => ({ min_qty: Number(t?.min_qty || 0), unit_price: Number(t?.unit_price || 0) }))
+          .filter((t) => t.min_qty > 0 && t.unit_price > 0)
+          .sort((a, b) => a.min_qty - b.min_qty)
+      : undefined,
     tax_rate: p.tax_rate != null ? String(p.tax_rate) : '0',
     stock_available: p.available_quantity != null
       ? Number(p.available_quantity)

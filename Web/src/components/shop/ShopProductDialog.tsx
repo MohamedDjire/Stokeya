@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -23,8 +23,13 @@ import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
 import type { ShopInfo, ShopProduct } from '../../api/shop';
 import { formatCurrency, formatNumber } from '../../utils/format';
 import { useLocale } from '../../locale/useLocale';
-import { shareShopProduct, shopImageUrl, unitPrice } from './utils';
-import { SHOP, SHOP_EASE, initials, productTint, shopPrimary } from './shopTheme';
+import {
+  GALLERY_AUTOPLAY_MS, shareShopProduct, shopImageUrl, shopTiers, unitPrice,
+} from './utils';
+import { tierProgress } from '../../utils/pricing';
+import {
+  BRAND, SHOP, SHOP_EASE, initials, productTint, shopPrimary,
+} from './shopTheme';
 import { productStatus, scarcity } from './ShopCatalog';
 import { SlideUp } from './transitions';
 
@@ -51,7 +56,21 @@ export default function ShopProductDialog({
   const [activeImage, setActiveImage] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [brokenImgs, setBrokenImgs] = useState<Record<string, true>>({});
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const swipe = useRef<{ x: number; y: number; axis: 'x' | 'y' | null; width: number } | null>(null);
   const primary = shopPrimary(shop.primary_color);
+  const galleryCount = product
+    ? (product.images && product.images.length ? product.images.length : (product.image ? 1 : 0))
+    : 0;
+
+  /* Défilement automatique toutes les 3 s ; repart de zéro après chaque action du client. */
+  useEffect(() => {
+    if (!open || galleryCount < 2 || dragging) return undefined;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined;
+    const id = window.setTimeout(() => setActiveImage((i) => (i + 1) % galleryCount), GALLERY_AUTOPLAY_MS);
+    return () => window.clearTimeout(id);
+  }, [open, galleryCount, dragging, activeImage]);
 
   useEffect(() => {
     if (!product) {
@@ -77,14 +96,12 @@ export default function ShopProductDialog({
     : (product.image ? [product.image] : [])
   );
   const safeIndex = Math.min(activeImage, Math.max(gallery.length - 1, 0));
-  const rawImg = shopImageUrl(gallery[safeIndex] || product.image);
-  const img = rawImg && !brokenImgs[rawImg] ? rawImg : undefined;
   const tint = productTint(product.category_name || product.name);
   const price = unitPrice(product, qty);
   const retail = Number(product.price || 0);
-  const wholesale = Number(product.wholesale_price || 0);
-  const wholesaleMin = Number(product.wholesale_min_qty || 10);
-  const wholesaleActive = wholesale > 0 && qty >= wholesaleMin;
+  const tiers = shopTiers(product);
+  const { activeIndex, next: nextTier } = tierProgress(tiers, qty);
+  const wholesaleActive = activeIndex >= 0;
   const attributes = product.attributes || [];
   const meta = [product.brand, product.sku].filter(Boolean);
   const description = (product.description || '').trim();
@@ -102,6 +119,39 @@ export default function ShopProductDialog({
 
   const step = (delta: number) => onQtyChange(Math.min(maxQty, Math.max(1, qty + delta)));
   const go = (delta: number) => setActiveImage((i) => (i + delta + gallery.length) % gallery.length);
+
+  /* Glisser gauche / droite (doigt ou souris) ; le défilement vertical de la page reste libre. */
+  const onSwipeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (gallery.length < 2 || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    swipe.current = { x: e.clientX, y: e.clientY, axis: null, width: e.currentTarget.clientWidth || 1 };
+  };
+  const onSwipeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const sw = swipe.current;
+    if (!sw) return;
+    const dx = e.clientX - sw.x;
+    const dy = e.clientY - sw.y;
+    if (!sw.axis) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      sw.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      if (sw.axis === 'y') { swipe.current = null; return; }
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setDragging(true);
+    }
+    // Résistance aux extrémités pour un rendu naturel
+    const atEdge = (safeIndex === 0 && dx > 0) || (safeIndex === gallery.length - 1 && dx < 0);
+    setDragX(atEdge ? dx * 0.35 : dx);
+  };
+  const onSwipeEnd = () => {
+    const sw = swipe.current;
+    swipe.current = null;
+    if (sw?.axis === 'x') {
+      const threshold = Math.min(80, sw.width * 0.18);
+      if (dragX <= -threshold && safeIndex < gallery.length - 1) setActiveImage(safeIndex + 1);
+      else if (dragX >= threshold && safeIndex > 0) setActiveImage(safeIndex - 1);
+    }
+    setDragX(0);
+    setDragging(false);
+  };
 
   return (
     <Dialog
@@ -149,26 +199,57 @@ export default function ShopProductDialog({
               maxHeight: { xs: '52vh', md: 'none' },
               mx: 'auto',
               width: '100%',
-              background: img ? undefined : `radial-gradient(circle at 78% 18%, ${tint.accent} 0, transparent 40%), radial-gradient(circle at 12% 92%, ${tint.accent} 0, transparent 36%), ${tint.bg}`,
+              background: gallery.length ? undefined : `radial-gradient(circle at 78% 18%, ${tint.accent} 0, transparent 40%), radial-gradient(circle at 12% 92%, ${tint.accent} 0, transparent 36%), ${tint.bg}`,
               overflow: 'hidden',
             }}
           >
-            {img ? (
+            {gallery.length > 0 ? (
               <Box
-                key={img}
-                component="img"
-                src={img}
-                alt={product.name}
-                onError={() => setBrokenImgs((b) => ({ ...b, [img]: true }))}
+                onPointerDown={onSwipeStart}
+                onPointerMove={onSwipeMove}
+                onPointerUp={onSwipeEnd}
+                onPointerCancel={onSwipeEnd}
+                onDragStart={(e) => e.preventDefault()}
                 sx={{
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'cover',
-                  display: 'block',
-                  animation: `shopFade .35s ${SHOP_EASE}`,
-                  '@keyframes shopFade': { from: { opacity: 0.2 }, to: { opacity: 1 } },
+                  position: 'absolute',
+                  inset: 0,
+                  display: 'flex',
+                  touchAction: 'pan-y',
+                  userSelect: 'none',
+                  cursor: gallery.length > 1 ? (dragging ? 'grabbing' : 'grab') : 'default',
+                  transform: `translate3d(calc(${-safeIndex * 100}% + ${dragX}px), 0, 0)`,
+                  transition: dragging ? 'none' : `transform .5s ${SHOP_EASE}`,
                 }}
-              />
+              >
+                {gallery.map((src, index) => {
+                  const url = shopImageUrl(src);
+                  const ok = url && !brokenImgs[url];
+                  const near = Math.abs(index - safeIndex) <= 1;
+                  return (
+                    <Box
+                      key={`${src}-${index}`}
+                      sx={{
+                        flex: '0 0 100%',
+                        height: '100%',
+                        position: 'relative',
+                        background: ok ? undefined : `radial-gradient(circle at 78% 18%, ${tint.accent} 0, transparent 40%), ${tint.bg}`,
+                      }}
+                    >
+                      {ok && (
+                        <Box
+                          component="img"
+                          src={url}
+                          alt={index === 0 ? product.name : ''}
+                          draggable={false}
+                          loading={near ? 'eager' : 'lazy'}
+                          onError={() => setBrokenImgs((b) => ({ ...b, [url]: true }))}
+                          sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', pointerEvents: 'none' }}
+                        />
+                      )}
+                    </Box>
+                  );
+                })}
+              </Box>
             ) : (
               <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
                 <Box sx={{ width: '42%', aspectRatio: '1', borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,.72)', boxShadow: '0 16px 40px rgba(15,27,36,.12)' }}>
@@ -197,7 +278,7 @@ export default function ShopProductDialog({
                     {d < 0 ? <ChevronLeftIcon /> : <ChevronRightIcon />}
                   </IconButton>
                 ))}
-                <Stack direction="row" spacing={0.6} sx={{ position: 'absolute', bottom: 12, left: 0, right: 0, justifyContent: 'center' }}>
+                <Stack direction="row" spacing={0.6} sx={{ position: 'absolute', bottom: 12, left: 0, right: 0, justifyContent: 'center', pointerEvents: 'none' }}>
                   {gallery.map((_, i) => (
                     <Box
                       key={i}
@@ -274,28 +355,75 @@ export default function ShopProductDialog({
               </Stack>
             )}
 
-            {shop.show_prices && wholesale > 0 && (
-              <Stack
-                direction="row"
-                spacing={1}
-                alignItems="center"
+            {shop.show_prices && tiers.length > 0 && (
+              <Box
                 sx={{
-                  mt: 1.25,
-                  px: 1.25,
-                  py: 0.9,
-                  borderRadius: '10px',
-                  bgcolor: wholesaleActive ? alpha('#16A34A', 0.09) : '#FFFBEB',
-                  color: wholesaleActive ? '#15803D' : '#92400E',
-                  transition: 'background-color .3s, color .3s',
+                  mt: 1.5,
+                  p: 1.25,
+                  borderRadius: '14px',
+                  border: '1px solid',
+                  borderColor: wholesaleActive ? alpha('#16A34A', 0.3) : SHOP.line,
+                  bgcolor: wholesaleActive ? alpha('#16A34A', 0.05) : '#FAFBFC',
+                  transition: 'all .3s',
                 }}
               >
-                <LocalOfferOutlinedIcon sx={{ fontSize: 18 }} />
-                <Typography sx={{ fontSize: '0.82rem', fontWeight: 600 }}>
-                  {wholesaleActive
-                    ? tr('Prix de gros appliqué')
-                    : `${formatCurrency(wholesale)} / ${tr('unité dès')} ${wholesaleMin} ${tr('pièces')}`}
-                </Typography>
-              </Stack>
+                <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mb: 1, color: wholesaleActive ? '#15803D' : SHOP.ink }}>
+                  <LocalOfferOutlinedIcon sx={{ fontSize: 17 }} />
+                  <Typography sx={{ fontSize: '0.8rem', fontWeight: 800 }}>
+                    {tiers.length > 1 ? tr('Prix dégressifs : plus vous prenez, moins c’est cher') : tr('Prix de gros')}
+                  </Typography>
+                </Stack>
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: `repeat(${Math.min(tiers.length + 1, 3)}, minmax(0, 1fr))`,
+                    '@media (min-width: 420px)': { gridTemplateColumns: `repeat(${tiers.length + 1}, minmax(0, 1fr))` },
+                    gap: 0.75,
+                  }}
+                >
+                  {[{ min_qty: 1, unit_price: retail }, ...tiers].map((tier, i) => {
+                    const current = i === activeIndex + 1;
+                    const pct = i > 0 && retail > 0 ? Math.round((1 - tier.unit_price / retail) * 100) : 0;
+                    return (
+                      <ButtonBase
+                        key={tier.min_qty}
+                        disabled={out}
+                        onClick={() => onQtyChange(Math.min(maxQty, Math.max(tier.min_qty, 1)))}
+                        aria-label={`${tr('Choisir')} ${tier.min_qty}`}
+                        sx={{
+                          flexDirection: 'column',
+                          py: 0.75,
+                          px: 0.5,
+                          borderRadius: '10px',
+                          border: '1.5px solid',
+                          borderColor: current ? (i === 0 ? SHOP.ink : '#16A34A') : 'transparent',
+                          bgcolor: current ? '#fff' : alpha(SHOP.ink, 0.03),
+                          boxShadow: current ? `0 4px 12px ${alpha(SHOP.ink, 0.08)}` : 'none',
+                          transition: 'all .2s',
+                          '&:hover': { bgcolor: '#fff' },
+                        }}
+                      >
+                        <Typography sx={{ fontSize: '0.66rem', fontWeight: 700, color: SHOP.muted, lineHeight: 1.2 }}>
+                          {i === 0 ? `1 ${tr('pièce')}` : `${tr('Dès')} ${formatNumber(tier.min_qty)}`}
+                        </Typography>
+                        <Typography sx={{ fontSize: '0.84rem', fontWeight: 800, color: i === 0 ? SHOP.ink : '#15803D', lineHeight: 1.3, whiteSpace: 'nowrap' }}>
+                          {formatCurrency(tier.unit_price)}
+                        </Typography>
+                        {pct > 0 && (
+                          <Typography sx={{ fontSize: '0.62rem', fontWeight: 800, color: '#16A34A' }}>-{pct}%</Typography>
+                        )}
+                      </ButtonBase>
+                    );
+                  })}
+                </Box>
+                {!out && (
+                  <Typography sx={{ mt: 1, fontSize: '0.76rem', fontWeight: 600, color: nextTier ? '#92400E' : '#15803D' }}>
+                    {nextTier
+                      ? `${tr('Ajoutez encore')} ${formatNumber(nextTier.min_qty - qty)} ${tr('pour payer')} ${formatCurrency(nextTier.unit_price)} ${tr('l’unité')}`
+                      : `${tr('Meilleur prix appliqué')} · ${tr('vous économisez')} ${formatCurrency((retail - price) * qty)}`}
+                  </Typography>
+                )}
+              </Box>
             )}
 
             {attributes.map((attr) => (
@@ -321,11 +449,11 @@ export default function ShopProductDialog({
                           fontSize: '0.82rem',
                           fontWeight: 600,
                           border: '1.5px solid',
-                          borderColor: selected ? SHOP.ink : SHOP.line,
-                          bgcolor: selected ? SHOP.ink : '#fff',
+                          borderColor: selected ? BRAND : SHOP.line,
+                          bgcolor: selected ? BRAND : '#fff',
                           color: selected ? '#fff' : SHOP.ink,
                           transition: 'all .18s',
-                          '&:hover': { borderColor: SHOP.ink },
+                          '&:hover': { borderColor: BRAND },
                         }}
                       >
                         {value}

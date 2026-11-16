@@ -1,7 +1,7 @@
 ﻿from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 
 from inventory.models import MovementType
@@ -11,7 +11,7 @@ from inventory.services import (
     reserve_stock,
     stock_exit,
 )
-from products.models import Barcode, Product
+from products.models import Barcode, Product, ProductBatch
 from warehouses.models import Warehouse
 
 from .models import (
@@ -125,15 +125,26 @@ def get_shop_warehouse(branch):
 
 
 def _primary_barcode(product):
-    bc = product.barcodes.filter(is_primary=True).first() or product.barcodes.first()
+    # Utilise les codes préchargés (pas de requête par produit)
+    codes = list(product.barcodes.all())
+    bc = next((b for b in codes if b.is_primary), None) or (codes[0] if codes else None)
     return bc.code if bc else ''
 
 
+def _warehouse_level(product, warehouse):
+    return next((lv for lv in product.stock_levels.all() if lv.warehouse_id == warehouse.id), None)
+
+
 def _location_hint(product, warehouse):
-    level = product.stock_levels.filter(warehouse=warehouse).select_related('location').first()
-    if level and getattr(level, 'location', None):
+    level = _warehouse_level(product, warehouse)
+    if level and level.location_id:
         return level.location.code
-    batch = product.batches.filter(warehouse=warehouse, location__isnull=False).select_related('location').first()
+    batches = getattr(product, 'shop_batches', None)
+    if batches is None:  # appel hors get_shop_products
+        batches = list(
+            product.batches.filter(warehouse=warehouse, location__isnull=False).select_related('location')[:1]
+        )
+    batch = batches[0] if batches else None
     if batch and batch.location_id:
         return batch.location.code
     return ''
@@ -143,13 +154,24 @@ def get_shop_products(online_shop, search=None, category_id=None, sort=None, pro
     from inventory.services import average_positive_quantity, classify_stock
     from products.gallery import gallery_urls
 
+    StockLevelModel = Product.stock_levels.rel.related_model
     branch = online_shop.fulfillment_branch
     warehouse = get_shop_warehouse(branch)
     products = Product.objects.filter(
         company=online_shop.company, is_active=True,
     ).select_related('category', 'brand', 'unit').prefetch_related(
-        'barcodes', 'stock_levels', 'gallery',
+        'barcodes',
+        'gallery',
+        Prefetch('stock_levels', queryset=StockLevelModel.objects.select_related('location')),
     )
+    if warehouse:
+        products = products.prefetch_related(Prefetch(
+            'batches',
+            queryset=ProductBatch.objects.filter(
+                warehouse=warehouse, location__isnull=False,
+            ).select_related('location'),
+            to_attr='shop_batches',
+        ))
 
     if product_id:
         products = products.filter(id=product_id)
@@ -164,10 +186,7 @@ def get_shop_products(online_shop, search=None, category_id=None, sort=None, pro
     qty_for_avg = []
     for product in products:
         if warehouse:
-            level = next(
-                (lv for lv in product.stock_levels.all() if lv.warehouse_id == warehouse.id),
-                None,
-            )
+            level = _warehouse_level(product, warehouse)
             qty_for_avg.append(level.quantity if level else Decimal('0'))
         else:
             qty_for_avg.append(Decimal('0'))
@@ -177,10 +196,7 @@ def get_shop_products(online_shop, search=None, category_id=None, sort=None, pro
     for product, raw_qty in zip(products, qty_for_avg):
         stock_qty = reserved = available = None
         if warehouse:
-            level = next(
-                (lv for lv in product.stock_levels.all() if lv.warehouse_id == warehouse.id),
-                None,
-            )
+            level = _warehouse_level(product, warehouse)
             if level:
                 stock_qty = level.quantity
                 reserved = level.reserved_quantity or 0
@@ -190,6 +206,7 @@ def get_shop_products(online_shop, search=None, category_id=None, sort=None, pro
                 reserved = Decimal('0')
         status = classify_stock(raw_qty, product.min_stock, avg_qty)
         images = gallery_urls(product)
+        tiers = product.wholesale_tier_list() if online_shop.show_prices else []
         rows.append({
             'id': product.id,
             'name': product.name,
@@ -204,8 +221,11 @@ def get_shop_products(online_shop, search=None, category_id=None, sort=None, pro
             'packaging': product.packaging or (product.unit.abbreviation if product.unit_id else 'unite'),
             'attributes': _normalize_attributes(getattr(product, 'attributes', None)),
             'sale_price': product.sale_price if online_shop.show_prices else None,
-            'wholesale_price': product.resolved_wholesale_unit_price() if online_shop.show_prices else None,
-            'wholesale_min_qty': product.wholesale_min_qty,
+            'wholesale_price': tiers[0]['unit_price'] if tiers else None,
+            'wholesale_min_qty': tiers[0]['min_qty'] if tiers else product.wholesale_min_qty,
+            'wholesale_tiers': [
+                {'min_qty': t['min_qty'], 'unit_price': t['unit_price']} for t in tiers
+            ],
             'tax_rate': product.tax_rate,
             'min_stock': product.min_stock,
             'stock_status': status,
@@ -246,6 +266,10 @@ def lookup_product(online_shop, code):
         'barcode': _primary_barcode(product), 'sale_price': product.sale_price,
         'wholesale_price': product.resolved_wholesale_unit_price(),
         'wholesale_min_qty': product.wholesale_min_qty,
+        'wholesale_tiers': [
+            {'min_qty': t['min_qty'], 'unit_price': t['unit_price']}
+            for t in product.wholesale_tier_list()
+        ],
         'packaging': product.packaging,
     }
 
@@ -259,7 +283,13 @@ def get_shop_home(online_shop):
         if category_id and name and category_id not in used:
             used[category_id] = {'id': category_id, 'name': name}
     categories = sorted(used.values(), key=lambda item: str(item['name']).casefold())[:40]
-    newest = get_shop_products(online_shop, sort='newest')[:12]
+    # Une seule passe sur le catalogue : « nouveautés » = mêmes lignes triées par date
+    newest_ids = list(
+        Product.objects.filter(company=online_shop.company, is_active=True)
+        .order_by('-created_at').values_list('id', flat=True)[:12]
+    )
+    by_id = {row['id']: row for row in all_products}
+    newest = [by_id[pid] for pid in newest_ids if pid in by_id]
     return {
         'shop': {
             'name': online_shop.name, 'description': online_shop.description,
@@ -268,6 +298,8 @@ def get_shop_home(online_shop):
                 else (online_shop.company.logo.url if online_shop.company.logo else None)
             ),
             'cover_image': online_shop.cover_image.url if online_shop.cover_image else None,
+            'cover_blur': online_shop.cover_blur,
+            'cover_overlay': online_shop.cover_overlay,
             'primary_color': online_shop.primary_color, 'secondary_color': online_shop.secondary_color,
             'whatsapp': online_shop.whatsapp, 'phone': online_shop.phone, 'hours': online_shop.hours,
             'payment_timing': online_shop.payment_timing,

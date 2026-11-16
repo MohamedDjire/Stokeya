@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.db import models
 from common.models import CompanyScopedModel
@@ -48,6 +48,15 @@ class Product(CompanyScopedModel):
         max_digits=12, decimal_places=2, null=True, blank=True,
         help_text='Pourcentage ou montant de réduction (selon le type).',
     )
+    wholesale_tiers = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            'Paliers de prix de gros (5 max), ex. '
+            '[{"min_qty":"2","type":"percent","value":"5"},'
+            '{"min_qty":"10","type":"price","value":"850"}]'
+        ),
+    )
     packaging = models.CharField(
         max_length=50, blank=True, default='unité',
         help_text='Conditionnement : unité, carton, sac, caisse…',
@@ -76,38 +85,105 @@ class Product(CompanyScopedModel):
         ]
 
     def resolved_wholesale_unit_price(self):
-        from decimal import Decimal
+        """Prix unitaire du premier palier de gros (compatibilité)."""
+        tiers = self.wholesale_tier_list()
+        return tiers[0]['unit_price'] if tiers else None
+
+    def wholesale_tier_list(self):
+        """Paliers triés par quantité : [{min_qty, type, value, unit_price}].
+
+        Sans paliers enregistrés, on retombe sur l'ancien prix de gros unique.
+        """
         sale = self.sale_price or Decimal('0')
-        dtype = self.wholesale_discount_type or self.WholesaleDiscountType.PRICE
-        value = self.wholesale_discount_value
-        if dtype == self.WholesaleDiscountType.PERCENT and value and value > 0:
-            price = sale * (Decimal('100') - value) / Decimal('100')
-        elif dtype == self.WholesaleDiscountType.AMOUNT and value and value > 0:
-            price = sale - value
+        tiers = []
+        raw = self.wholesale_tiers if isinstance(self.wholesale_tiers, list) else []
+        if raw:
+            for item in raw:
+                tier = build_wholesale_tier(sale, item)
+                if tier:
+                    tiers.append(tier)
         else:
-            price = self.wholesale_price
-        if price is None or price <= 0:
-            return None
-        return price.quantize(Decimal('0.01'))
+            dtype = self.wholesale_discount_type or self.WholesaleDiscountType.PRICE
+            value = (
+                self.wholesale_price if dtype == self.WholesaleDiscountType.PRICE
+                else self.wholesale_discount_value
+            )
+            tier = build_wholesale_tier(sale, {
+                'min_qty': self.wholesale_min_qty if self.wholesale_min_qty is not None else 10,
+                'type': dtype,
+                'value': value,
+            })
+            if tier is None and self.wholesale_price:
+                tier = build_wholesale_tier(sale, {
+                    'min_qty': self.wholesale_min_qty if self.wholesale_min_qty is not None else 10,
+                    'type': 'price',
+                    'value': self.wholesale_price,
+                })
+            if tier:
+                tiers.append(tier)
+        tiers.sort(key=lambda t: t['min_qty'])
+        return tiers
 
     def unit_price_for_qty(self, quantity):
-        from decimal import Decimal
         qty = Decimal(str(quantity))
-        wholesale = self.resolved_wholesale_unit_price()
-        min_qty = self.wholesale_min_qty if self.wholesale_min_qty is not None else Decimal('10')
-        if wholesale and qty >= min_qty:
-            return wholesale
-        return self.sale_price
+        price = self.sale_price
+        for tier in self.wholesale_tier_list():
+            if qty >= tier['min_qty'] and (price is None or tier['unit_price'] < price):
+                price = tier['unit_price']
+        return price
 
     def __str__(self):
         return self.name
 
 
-MAX_PRODUCT_IMAGES = 5
+MAX_PRODUCT_IMAGES = 10
+MAX_WHOLESALE_TIERS = 5
+
+
+def _to_decimal(value):
+    if value in (None, ''):
+        return None
+    try:
+        return Decimal(str(value).replace(',', '.').replace(' ', ''))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def wholesale_tier_price(sale, dtype, value):
+    """Prix unitaire résultant d'un palier, ou None s'il est invalide."""
+    sale = sale or Decimal('0')
+    value = _to_decimal(value)
+    if value is None or value <= 0:
+        return None
+    if dtype == 'percent':
+        if value >= 100:
+            return None
+        price = sale * (Decimal('100') - value) / Decimal('100')
+    elif dtype == 'amount':
+        price = sale - value
+    else:
+        price = value
+    if price <= 0:
+        return None
+    return price.quantize(Decimal('0.01'))
+
+
+def build_wholesale_tier(sale, item):
+    if not isinstance(item, dict):
+        return None
+    min_qty = _to_decimal(item.get('min_qty'))
+    if min_qty is None or min_qty <= 0:
+        return None
+    dtype = item.get('type') if item.get('type') in ('price', 'percent', 'amount') else 'price'
+    value = _to_decimal(item.get('value'))
+    unit_price = wholesale_tier_price(sale, dtype, value)
+    if unit_price is None:
+        return None
+    return {'min_qty': min_qty, 'type': dtype, 'value': value, 'unit_price': unit_price}
 
 
 class ProductImage(models.Model):
-    """Photos boutique : position 0 = image principale, jusqu'à 5 au total."""
+    """Photos boutique : position 0 = image principale, jusqu'à 10 au total."""
 
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='gallery')
     image = models.ImageField(upload_to='products/gallery/')

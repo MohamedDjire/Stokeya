@@ -67,6 +67,9 @@ class OnlineShop(TimeStampedModel):
     description = models.TextField(blank=True)
     logo = models.ImageField(upload_to='online_shops/logos/', blank=True, null=True)
     cover_image = models.ImageField(upload_to='online_shops/covers/', blank=True, null=True)
+    # Effets appliqués à la photo de couverture dans la bannière de la vitrine
+    cover_blur = models.PositiveSmallIntegerField(default=8)       # flou en px (0-24)
+    cover_overlay = models.PositiveSmallIntegerField(default=45)   # assombrissement en % (0-85)
     primary_color = models.CharField(max_length=20, default='#0E8A9A')
     secondary_color = models.CharField(max_length=20, default='#0B2A3A')
     phone = models.CharField(max_length=30, blank=True)

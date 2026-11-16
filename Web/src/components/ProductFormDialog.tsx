@@ -54,7 +54,11 @@ import { getApiErrorMessage } from '../api/client';
 import { useLocale } from '../locale/useLocale';
 import { assertWritable } from '../subscription/lock';
 import { formatCurrency } from '../utils/format';
-import { previewWholesalePrice, type WholesaleDiscountType } from '../utils/pricing';
+import {
+  MAX_WHOLESALE_TIERS,
+  previewWholesalePrice,
+  type WholesaleDiscountType,
+} from '../utils/pricing';
 
 interface Props {
   open: boolean;
@@ -72,10 +76,6 @@ const empty = {
   description: '',
   purchase_price: '',
   sale_price: '',
-  wholesale_min_qty: '10',
-  wholesale_discount_type: 'price' as WholesaleDiscountType,
-  wholesale_discount_value: '',
-  wholesale_price: '',
   min_stock: '0',
   stock_quantity: '0',
   warehouse: '' as number | '',
@@ -90,7 +90,62 @@ type ImageSlot = {
   preview: string;
 };
 
-const MAX_PRODUCT_IMAGES = 5;
+const MAX_PRODUCT_IMAGES = 10;
+
+type TierDraft = { key: string; min_qty: string; value: string };
+
+/** Quantités proposées par défaut quand on ajoute un palier. */
+const TIER_QTY_STEPS = [2, 3, 5, 10, 20, 50, 100];
+
+let tierSeq = 0;
+const newTierKey = () => `tier-${(tierSeq += 1)}`;
+
+function suggestNextQty(tiers: TierDraft[]) {
+  const last = Math.max(0, ...tiers.map((t) => Number(t.min_qty) || 0));
+  const step = TIER_QTY_STEPS.find((q) => q > last);
+  return String(step ?? last * 2);
+}
+
+function tiersFromProduct(product: Product | null): { type: WholesaleDiscountType; tiers: TierDraft[] } {
+  const raw = product?.wholesale_tiers || [];
+  if (!raw.length) return { type: 'percent', tiers: [] };
+  const sameType = raw.every((t) => t.type === raw[0].type);
+  const type: WholesaleDiscountType = sameType ? raw[0].type : 'price';
+  return {
+    type,
+    tiers: raw.map((t) => ({
+      key: newTierKey(),
+      min_qty: String(Number(t.min_qty)),
+      value: String(Number(sameType ? t.value : (t.unit_price ?? t.value))),
+    })),
+  };
+}
+
+type TierCheck = { price: number | null; error: string | null };
+
+/** Prix obtenu et erreur éventuelle pour chaque palier (dans l'ordre affiché). */
+function checkTiers(tiers: TierDraft[], type: WholesaleDiscountType, salePrice: string): TierCheck[] {
+  const retail = Number(salePrice || 0);
+  const rows = tiers.map((t) => ({
+    qty: Number(t.min_qty || 0),
+    price: t.value ? previewWholesalePrice(salePrice, type, t.value, t.value) : null,
+    empty: !t.min_qty && !t.value,
+  }));
+  return rows.map((row, index) => {
+    if (row.empty) return { price: null, error: null };
+    if (!row.qty || row.qty < 2) return { price: row.price, error: 'Minimum 2 pièces' };
+    if (rows.some((r, i) => i !== index && r.qty === row.qty)) return { price: row.price, error: 'Quantité déjà utilisée' };
+    if (!row.price) return { price: null, error: 'Indiquez la réduction' };
+    if (retail > 0 && row.price >= retail) return { price: row.price, error: 'Doit être sous le prix de vente' };
+    const lower = rows
+      .filter((r) => r.qty > 0 && r.qty < row.qty && r.price)
+      .sort((a, b) => b.qty - a.qty)[0];
+    if (lower?.price && row.price >= lower.price) {
+      return { price: row.price, error: `Doit être moins cher que dès ${lower.qty}` };
+    }
+    return { price: row.price, error: null };
+  });
+}
 const LAST_UNIT_KEY = 'stokeya_last_unit_name';
 const LAST_BRAND_KEY = 'stokeya_last_brand_name';
 const LAST_CATEGORY_KEY = 'stokeya_last_category_name';
@@ -211,6 +266,8 @@ export default function ProductFormDialog({ open, product, onClose, onSaved }: P
   const [warehouses, setWarehouses] = useState<WarehouseItem[]>([]);
   const [imageSlots, setImageSlots] = useState<ImageSlot[]>([]);
   const [attributes, setAttributes] = useState<AttrDraft[]>([]);
+  const [tiers, setTiers] = useState<TierDraft[]>([]);
+  const [tierType, setTierType] = useState<WholesaleDiscountType>('percent');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<false | 'close' | 'next'>(false);
   const [savedCount, setSavedCount] = useState(0);
@@ -245,6 +302,8 @@ export default function ProductFormDialog({ open, product, onClose, onSaved }: P
       setCategoryName(readStored(LAST_CATEGORY_KEY));
     }
     setAttributes([]);
+    setTiers([]);
+    setTierType('percent');
     setImageSlots([]);
     setError(null);
   };
@@ -258,10 +317,6 @@ export default function ProductFormDialog({ open, product, onClose, onSaved }: P
         description: product.description || '',
         purchase_price: product.purchase_price,
         sale_price: product.sale_price,
-        wholesale_min_qty: String(product.wholesale_min_qty ?? '10'),
-        wholesale_discount_type: (product.wholesale_discount_type || 'price') as WholesaleDiscountType,
-        wholesale_discount_value: product.wholesale_discount_value || '',
-        wholesale_price: product.wholesale_price || '',
         min_stock: product.min_stock,
         stock_quantity: String(product.total_stock ?? '0'),
         warehouse: '',
@@ -271,6 +326,9 @@ export default function ProductFormDialog({ open, product, onClose, onSaved }: P
       setBrandName(product.brand_name || '');
       setCategoryName(product.category_name || '');
       setAttributes(attrsToDraft(product.attributes));
+      const loaded = tiersFromProduct(product);
+      setTierType(loaded.type);
+      setTiers(loaded.tiers);
       setImageSlots(slotsFromProduct(product));
       setError(null);
     } else {
@@ -298,12 +356,35 @@ export default function ProductFormDialog({ open, product, onClose, onSaved }: P
     return { amount: sell - buy, pct: ((sell - buy) / sell) * 100 };
   }, [form.purchase_price, form.sale_price]);
 
-  const wholesalePreview = previewWholesalePrice(
-    form.sale_price,
-    form.wholesale_discount_type,
-    form.wholesale_discount_value,
-    form.wholesale_price,
-  );
+  const tierChecks = useMemo(() => checkTiers(tiers, tierType, form.sale_price), [tiers, tierType, form.sale_price]);
+  const validTiers = tiers
+    .map((t, i) => ({ qty: Number(t.min_qty), price: tierChecks[i]?.price, error: tierChecks[i]?.error }))
+    .filter((t) => t.qty && t.price && !t.error)
+    .sort((a, b) => a.qty - b.qty);
+
+  const updateTier = (key: string, patch: Partial<TierDraft>) =>
+    setTiers((prev) => prev.map((t) => (t.key === key ? { ...t, ...patch } : t)));
+
+  const addTier = () => setTiers((prev) => (
+    prev.length >= MAX_WHOLESALE_TIERS
+      ? prev
+      : [...prev, { key: newTierKey(), min_qty: suggestNextQty(prev), value: '' }]
+  ));
+
+  /** Change le mode de saisie en convertissant les valeurs déjà tapées (le prix final ne bouge pas). */
+  const changeTierType = (next: WholesaleDiscountType) => {
+    if (next === tierType) return;
+    const retail = Number(form.sale_price || 0);
+    setTiers((prev) => prev.map((t, i) => {
+      const price = tierChecks[i]?.price;
+      if (!price || !retail) return { ...t, value: '' };
+      const round = (n: number) => String(Math.round(n * 100) / 100);
+      if (next === 'price') return { ...t, value: round(price) };
+      if (next === 'amount') return { ...t, value: round(retail - price) };
+      return { ...t, value: round((1 - price / retail) * 100) };
+    }));
+    setTierType(next);
+  };
 
   const addFiles = (files: File[]) => {
     const images = files.filter((f) => f.type.startsWith('image/'));
@@ -329,6 +410,12 @@ export default function ProductFormDialog({ open, product, onClose, onSaved }: P
       if (!form.name.trim()) nameRef.current?.focus();
       return;
     }
+    const tierError = tierChecks.find((c) => c.error)?.error;
+    if (tierError) {
+      setExpanded('wholesale');
+      setError(`${tr('Prix de gros')} : ${tr(tierError)}`);
+      return;
+    }
     setSaving(mode);
     try {
       const category = findByName(categories, categoryName);
@@ -347,10 +434,9 @@ export default function ProductFormDialog({ open, product, onClose, onSaved }: P
         unit_name: remember(LAST_UNIT_KEY, unitName) || DEFAULT_UNIT_NAME,
         purchase_price: form.purchase_price || '0',
         sale_price: form.sale_price,
-        wholesale_min_qty: form.wholesale_min_qty || '10',
-        wholesale_discount_type: form.wholesale_discount_type,
-        wholesale_discount_value: form.wholesale_discount_value || null,
-        wholesale_price: form.wholesale_discount_type === 'price' ? (form.wholesale_price || null) : null,
+        wholesale_tiers: tiers
+          .filter((t) => t.min_qty && t.value)
+          .map((t) => ({ min_qty: t.min_qty, type: tierType, value: t.value })),
         min_stock: form.min_stock || '0',
       };
       if (form.warehouse) payload.warehouse = form.warehouse;
@@ -459,9 +545,13 @@ export default function ProductFormDialog({ open, product, onClose, onSaved }: P
   );
 
   const variantsSummary = draftToAttrs(attributes).map((a) => `${a.name} (${a.values.length})`).join(', ');
-  const wholesaleSummary = wholesalePreview && form.sale_price
-    ? `${formatCurrency(wholesalePreview)} ${tr('dès')} ${form.wholesale_min_qty || 10}`
-    : tr('Facultatif');
+  const wholesaleSummary = (() => {
+    if (!validTiers.length) return tr('Facultatif · jusqu’à 5 paliers selon la quantité');
+    const first = validTiers[0];
+    if (validTiers.length === 1) return `${formatCurrency(first.price)} ${tr('dès')} ${first.qty}`;
+    const last = validTiers[validTiers.length - 1];
+    return `${validTiers.length} ${tr('paliers')} · ${formatCurrency(first.price)} → ${formatCurrency(last.price)}`;
+  })();
   const detailsSummary = [
     form.purchase_price && `${tr('Achat')} ${formatCurrency(form.purchase_price)}`,
     brandName,
@@ -556,7 +646,7 @@ export default function ProductFormDialog({ open, product, onClose, onSaved }: P
                   {isPhone ? tr('Prendre ou choisir une photo') : tr('Ajouter des photos')}
                 </Typography>
                 <Typography sx={{ fontSize: '0.75rem', color: 'text.secondary' }}>
-                  {isPhone ? tr('Jusqu’à 5 photos') : tr('Cliquez ou glissez-déposez · jusqu’à 5 photos')}
+                  {isPhone ? tr('Jusqu’à 10 photos') : tr('Cliquez ou glissez-déposez · jusqu’à 10 photos')}
                 </Typography>
               </ButtonBase>
             ) : (
@@ -617,6 +707,9 @@ export default function ProductFormDialog({ open, product, onClose, onSaved }: P
                   >
                     <AddIcon />
                     {tr('Ajouter')}
+                    <Box component="span" sx={{ fontSize: '0.62rem', fontWeight: 600, opacity: 0.75 }}>
+                      {imageSlots.length}/{MAX_PRODUCT_IMAGES}
+                    </Box>
                   </ButtonBase>
                 )}
               </Stack>
@@ -850,63 +943,139 @@ export default function ProductFormDialog({ open, product, onClose, onSaved }: P
                 {sectionHeader(<LocalOfferOutlinedIcon sx={{ fontSize: 19 }} />, tr('Prix de gros'), wholesaleSummary)}
               </AccordionSummary>
               <AccordionDetails>
-                <Stack spacing={2}>
-                  <Stack direction="row" spacing={0.75}>
+                <Stack spacing={1.5}>
+                  <Typography sx={{ fontSize: '0.78rem', color: 'text.secondary' }}>
+                    {tr('Plus le client achète, moins il paie l’unité. Le bon prix s’applique tout seul en caisse et sur la boutique.')}
+                  </Typography>
+                  <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
                     {([
-                      ['price', tr('Nouveau prix')],
                       ['percent', tr('Remise %')],
                       ['amount', tr('Remise F')],
+                      ['price', tr('Prix fixe')],
                     ] as Array<[WholesaleDiscountType, string]>).map(([value, label]) => (
                       <Chip
                         key={value}
                         label={label}
                         clickable
-                        color={form.wholesale_discount_type === value ? 'primary' : 'default'}
-                        variant={form.wholesale_discount_type === value ? 'filled' : 'outlined'}
-                        onClick={() => setForm({ ...form, wholesale_discount_type: value })}
+                        size="small"
+                        color={tierType === value ? 'primary' : 'default'}
+                        variant={tierType === value ? 'filled' : 'outlined'}
+                        onClick={() => changeTierType(value)}
                         sx={{ fontWeight: 700 }}
                       />
                     ))}
                   </Stack>
-                  <Stack direction="row" spacing={1.5}>
-                    <TextField
-                      label={tr('À partir de')}
-                      type="number"
-                      value={form.wholesale_min_qty}
-                      onChange={set('wholesale_min_qty')}
-                      inputProps={{ min: 1, inputMode: 'numeric' }}
-                      InputProps={{ endAdornment: <InputAdornment position="end">{tr('pcs')}</InputAdornment> }}
-                      fullWidth
-                    />
-                    {form.wholesale_discount_type === 'price' ? (
-                      <TextField
-                        label={tr('Prix unitaire de gros')}
-                        type="number"
-                        value={form.wholesale_price}
-                        onChange={set('wholesale_price')}
-                        fullWidth
-                        InputProps={{ endAdornment: <InputAdornment position="end">F</InputAdornment> }}
-                      />
-                    ) : (
-                      <TextField
-                        label={form.wholesale_discount_type === 'percent' ? tr('Remise') : tr('Remise par unité')}
-                        type="number"
-                        value={form.wholesale_discount_value}
-                        onChange={set('wholesale_discount_value')}
-                        fullWidth
-                        InputProps={{ endAdornment: <InputAdornment position="end">{form.wholesale_discount_type === 'percent' ? '%' : 'F'}</InputAdornment> }}
-                      />
-                    )}
-                  </Stack>
-                  {wholesalePreview && form.sale_price ? (
-                    <Alert severity="success" sx={{ py: 0.25, borderRadius: '12px' }}>
-                      {tr('Détail')} {formatCurrency(form.sale_price)} → {tr('Gros dès')} {form.wholesale_min_qty || 10} : <strong>{formatCurrency(wholesalePreview)}</strong>
-                    </Alert>
-                  ) : (
-                    <Typography sx={{ fontSize: '0.78rem', color: 'text.secondary' }}>
-                      {tr('Exemple : 10 000 F l’unité, dès 10 pièces → 9 300 F.')}
-                    </Typography>
+
+                  {tiers.map((tier, index) => {
+                    const check = tierChecks[index];
+                    const retail = Number(form.sale_price || 0);
+                    const pct = check?.price && retail > check.price
+                      ? Math.round((1 - check.price / retail) * 100)
+                      : 0;
+                    const helper = check?.error
+                      ? tr(check.error)
+                      : check?.price
+                        ? `= ${formatCurrency(check.price)} / ${tr('pièce')}${tierType !== 'percent' && pct ? ` (-${pct} %)` : ''}`
+                        : ' ';
+                    return (
+                      <Stack
+                        key={tier.key}
+                        direction="row"
+                        spacing={1}
+                        alignItems="flex-start"
+                        sx={{
+                          p: 1.25,
+                          pr: 0.5,
+                          borderRadius: '12px',
+                          bgcolor: check?.error ? alpha(theme.palette.error.main, 0.05) : 'action.hover',
+                        }}
+                      >
+                        <Box
+                          sx={{
+                            mt: 1, width: 22, height: 22, flexShrink: 0, borderRadius: '50%',
+                            display: 'grid', placeItems: 'center', fontSize: '0.7rem', fontWeight: 800,
+                            bgcolor: 'primary.main', color: '#fff',
+                          }}
+                        >
+                          {index + 1}
+                        </Box>
+                        <TextField
+                          size="small"
+                          label={tr('Dès')}
+                          type="number"
+                          value={tier.min_qty}
+                          onChange={(e) => updateTier(tier.key, { min_qty: e.target.value })}
+                          inputProps={{ min: 2, inputMode: 'numeric' }}
+                          InputProps={{ endAdornment: <InputAdornment position="end">{tr('pcs')}</InputAdornment> }}
+                          sx={{ width: { xs: 104, sm: 120 }, flexShrink: 0, bgcolor: 'background.paper', borderRadius: 1 }}
+                        />
+                        <TextField
+                          size="small"
+                          label={tierType === 'percent' ? tr('Remise') : tierType === 'amount' ? tr('Remise / pièce') : tr('Prix / pièce')}
+                          type="number"
+                          value={tier.value}
+                          onChange={(e) => updateTier(tier.key, { value: e.target.value })}
+                          autoFocus={!tier.value && index === tiers.length - 1 && index > 0}
+                          inputProps={{ min: 0, inputMode: 'decimal' }}
+                          InputProps={{ endAdornment: <InputAdornment position="end">{tierType === 'percent' ? '%' : 'F'}</InputAdornment> }}
+                          helperText={helper}
+                          error={Boolean(check?.error)}
+                          FormHelperTextProps={{
+                            sx: { mx: 0.25, fontWeight: 700, color: check?.error ? undefined : 'success.main', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+                          }}
+                          sx={{ flex: 1, minWidth: 0, '& .MuiInputBase-root': { bgcolor: 'background.paper' } }}
+                        />
+                        <IconButton
+                          size="small"
+                          aria-label={tr('Supprimer')}
+                          onClick={() => setTiers((prev) => prev.filter((t) => t.key !== tier.key))}
+                          sx={{ mt: 0.5 }}
+                        >
+                          <DeleteOutlineIcon fontSize="small" />
+                        </IconButton>
+                      </Stack>
+                    );
+                  })}
+
+                  {tiers.length < MAX_WHOLESALE_TIERS && (
+                    <Button
+                      onClick={addTier}
+                      startIcon={<AddIcon />}
+                      variant="outlined"
+                      sx={{ alignSelf: 'flex-start', borderRadius: 999, fontWeight: 700, borderStyle: 'dashed' }}
+                    >
+                      {tiers.length ? tr('Ajouter un palier') : tr('Ajouter un prix de gros')}
+                      <Box component="span" sx={{ ml: 0.75, opacity: 0.6, fontWeight: 600 }}>
+                        {tiers.length}/{MAX_WHOLESALE_TIERS}
+                      </Box>
+                    </Button>
                   )}
+
+                  {validTiers.length > 0 && Number(form.sale_price) > 0 ? (
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, p: 1.25, borderRadius: '12px', bgcolor: alpha(theme.palette.success.main, 0.07) }}>
+                      {[{ qty: 1, price: Number(form.sale_price) }, ...validTiers].map((t, i) => (
+                        <Box
+                          key={t.qty}
+                          sx={{
+                            px: 1, py: 0.5, borderRadius: '8px', bgcolor: 'background.paper',
+                            border: '1px solid', borderColor: i === 0 ? 'divider' : alpha(theme.palette.success.main, 0.35),
+                            textAlign: 'center', minWidth: 72,
+                          }}
+                        >
+                          <Typography sx={{ fontSize: '0.66rem', color: 'text.secondary', fontWeight: 700 }}>
+                            {i === 0 ? `1 ${tr('pièce')}` : `${tr('Dès')} ${t.qty}`}
+                          </Typography>
+                          <Typography sx={{ fontSize: '0.8rem', fontWeight: 800, color: i === 0 ? 'text.primary' : 'success.main' }}>
+                            {formatCurrency(t.price ?? 0)}
+                          </Typography>
+                        </Box>
+                      ))}
+                    </Box>
+                  ) : tiers.length === 0 ? (
+                    <Typography sx={{ fontSize: '0.78rem', color: 'text.secondary' }}>
+                      {tr('Exemple : 1 000 F l’unité → -5 % dès 2, -10 % dès 5, -15 % dès 10.')}
+                    </Typography>
+                  ) : null}
                 </Stack>
               </AccordionDetails>
             </Accordion>

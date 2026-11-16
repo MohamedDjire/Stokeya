@@ -138,6 +138,7 @@ export default function ProductsPage() {
             {wholesale > 0 && (
               <Typography variant="caption" color="success.main" fontWeight={700}>
                 {formatCurrency(wholesale)} {tr('dès')} {minQty}
+                {(params.row.wholesale_tiers?.length ?? 0) > 1 ? ` · +${(params.row.wholesale_tiers?.length ?? 1) - 1} ${tr('paliers')}` : ''}
               </Typography>
             )}
           </Stack>

@@ -28,7 +28,8 @@ class OnlineShopSerializer(serializers.ModelSerializer):
         model = OnlineShop
         fields = [
             'id', 'slug', 'code', 'enabled', 'name', 'description',
-            'logo', 'logo_url', 'cover_image', 'primary_color', 'secondary_color',
+            'logo', 'logo_url', 'cover_image', 'cover_blur', 'cover_overlay',
+            'primary_color', 'secondary_color',
             'phone', 'whatsapp', 'address', 'maps_url', 'hours',
             'social_facebook', 'social_instagram', 'social_tiktok',
             'terms_of_sale', 'return_policy', 'show_prices', 'show_stock',
@@ -41,6 +42,57 @@ class OnlineShopSerializer(serializers.ModelSerializer):
             'id', 'slug', 'code', 'logo_url', 'fulfillment_branch', 'fulfillment_branch_name',
             'company_name', 'shop_url', 'short_url', 'created_at', 'updated_at',
         ]
+
+    def validate_cover_blur(self, value):
+        return max(0, min(int(value), 24))
+
+    def validate_cover_overlay(self, value):
+        return max(0, min(int(value), 85))
+
+    URL_FIELDS = ('maps_url', 'social_facebook', 'social_instagram', 'social_tiktok')
+
+    def to_internal_value(self, data):
+        # « facebook.com/maboutique » → « https://facebook.com/maboutique »
+        fixes = {}
+        if hasattr(data, 'get'):
+            for key in self.URL_FIELDS:
+                raw = data.get(key)
+                if not isinstance(raw, str):
+                    continue
+                value = raw.strip()
+                if value and not value.lower().startswith(('http://', 'https://')):
+                    value = f'https://{value.lstrip("/")}'
+                if value != raw:
+                    fixes[key] = value
+        if fixes:
+            # Copie superficielle (jamais de deepcopy : les fichiers envoyés n'y survivent pas)
+            if hasattr(data, 'lists'):
+                patched = {k: (v if len(v) > 1 else v[0]) for k, v in data.lists()}
+            else:
+                patched = dict(data)
+            patched.update(fixes)
+            data = patched
+        return super().to_internal_value(data)
+
+    @staticmethod
+    def _check_image_size(value):
+        if value and value.size > 8 * 1024 * 1024:
+            raise serializers.ValidationError('Image trop lourde (8 Mo maximum).')
+        return value
+
+    def validate_cover_image(self, value):
+        return self._check_image_size(value)
+
+    def validate_logo(self, value):
+        return self._check_image_size(value)
+
+    def update(self, instance, validated_data):
+        # Supprime l'ancien fichier quand une image est remplacée ou retirée
+        for field in ('cover_image', 'logo'):
+            current = getattr(instance, field)
+            if field in validated_data and current and validated_data[field] != current:
+                current.delete(save=False)
+        return super().update(instance, validated_data)
 
     def get_logo_url(self, obj):
         request = self.context.get('request')
@@ -81,6 +133,7 @@ class ShopInfoSerializer(serializers.ModelSerializer):
         model = OnlineShop
         fields = [
             'id', 'name', 'slug', 'code', 'description', 'logo', 'cover_image',
+            'cover_blur', 'cover_overlay',
             'primary_color', 'secondary_color', 'phone', 'whatsapp', 'address',
             'maps_url', 'hours', 'social_facebook', 'social_instagram', 'social_tiktok',
             'terms_of_sale', 'return_policy', 'show_prices', 'show_stock',
@@ -119,6 +172,7 @@ class ShopProductSerializer(serializers.Serializer):
     sale_price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True)
     wholesale_price = serializers.DecimalField(max_digits=12, decimal_places=2, allow_null=True, required=False)
     wholesale_min_qty = serializers.DecimalField(max_digits=10, decimal_places=3, required=False, allow_null=True)
+    wholesale_tiers = serializers.ListField(child=serializers.DictField(), required=False, allow_empty=True)
     tax_rate = serializers.DecimalField(max_digits=5, decimal_places=2, required=False)
     in_stock = serializers.BooleanField()
     min_stock = serializers.DecimalField(max_digits=10, decimal_places=3, required=False, allow_null=True)

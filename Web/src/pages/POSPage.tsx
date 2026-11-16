@@ -680,6 +680,7 @@ export default function POSPage() {
                           {Number(p.wholesale_price || 0) > 0 && (
                             <Typography variant="caption" color="success.main" fontWeight={700}>
                               {tr('Gros')} {formatCurrency(p.wholesale_price)} {tr('dès')} {Number(p.wholesale_min_qty || 10)}
+                              {(p.wholesale_tiers?.length ?? 0) > 1 ? ` +${(p.wholesale_tiers?.length ?? 1) - 1}` : ''}
                             </Typography>
                           )}
                           <Chip
@@ -836,7 +837,7 @@ export default function POSPage() {
                         <ListItemText
                           primary={l.product.name}
                           secondary={
-                            Number(l.product.wholesale_price || 0) > 0 && l.quantity >= Number(l.product.wholesale_min_qty || 10)
+                            unitPriceForQty(l.product, l.quantity) < Number(l.product.sale_price || 0)
                               ? `${formatCurrency(unitPriceForQty(l.product, l.quantity))} × ${formatNumber(l.quantity)} · ${tr('prix gros')}`
                               : formatCurrency(unitPriceForQty(l.product, l.quantity) * l.quantity)
                           }

@@ -84,6 +84,7 @@ export function buildOfflineSaleFromCart(params: {
       sale_price: string;
       wholesale_price?: string | null;
       wholesale_min_qty?: string | number | null;
+      wholesale_tiers?: Array<{ min_qty?: string | number | null; unit_price?: string | number | null }> | null;
     };
     quantity: number;
   }>;

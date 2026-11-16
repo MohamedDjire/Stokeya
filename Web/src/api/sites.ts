@@ -77,7 +77,11 @@ export interface OnlineShop {
   name: string;
   description: string;
   logo?: string | null;
+  /** Logo affiché (logo boutique, sinon celui de l'entreprise). */
+  logo_url?: string | null;
   cover_image?: string | null;
+  cover_blur?: number;
+  cover_overlay?: number;
   primary_color: string;
   secondary_color: string;
   phone: string;
@@ -176,6 +180,33 @@ export async function fetchOnlineShop(): Promise<OnlineShop> {
 }
 
 export async function updateOnlineShop(payload: Partial<OnlineShop> | FormData): Promise<OnlineShop> {
-  const { data } = await api.patch('/online-shop/', payload);
+  const { data } = await api.patch(
+    '/online-shop/',
+    payload,
+    // Envoi d'image : délai long (réseau mobile lent, antivirus, etc.)
+    payload instanceof FormData
+      ? { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 }
+      : undefined,
+  );
   return data;
+}
+
+export async function uploadOnlineShopCover(file: Blob, filename = 'couverture.jpg'): Promise<OnlineShop> {
+  const form = new FormData();
+  form.append('cover_image', file, filename);
+  return updateOnlineShop(form);
+}
+
+export async function removeOnlineShopCover(): Promise<OnlineShop> {
+  return updateOnlineShop({ cover_image: null });
+}
+
+export async function uploadOnlineShopLogo(file: Blob, filename = 'logo.png'): Promise<OnlineShop> {
+  const form = new FormData();
+  form.append('logo', file, filename);
+  return updateOnlineShop(form);
+}
+
+export async function removeOnlineShopLogo(): Promise<OnlineShop> {
+  return updateOnlineShop({ logo: null });
 }
