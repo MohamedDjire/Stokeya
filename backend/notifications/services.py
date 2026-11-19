@@ -75,19 +75,32 @@ def notify_new_shop_order(order):
         f'{order.reference} — {customer} · {order.total} F '
         f'({order.items.count()} article(s))'
     )
-    return notify_company(
-        order.company,
+    data = {
+        'order_id': order.id,
+        'reference': order.reference,
+        'link': f'/orders/{order.id}',
+        'total': str(order.total),
+        'status': order.status,
+    }
+    recipients = company_notification_recipients(order.company)
+    created = notify_users(
+        recipients,
         notification_type=NotificationType.SHOP_ORDER,
         title=title,
         message=message,
-        data={
-            'order_id': order.id,
-            'reference': order.reference,
-            'link': f'/orders/{order.id}',
-            'total': str(order.total),
-            'status': order.status,
-        },
+        data=data,
     )
+    try:
+        from .push import send_push_to_users
+        send_push_to_users(
+            recipients,
+            title=f'🛍️ {title}',
+            body=message,
+            data={**data, 'type': 'shop_order'},
+        )
+    except Exception:
+        pass
+    return created
 
 
 def notify_subscription_renewed(subscription, months: int):

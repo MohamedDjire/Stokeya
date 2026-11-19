@@ -41,3 +41,20 @@ class NotificationRule(CompanyScopedModel):
 
     def __str__(self):
         return f'{self.event_type} ({self.company.name})'
+
+
+class PushDevice(TimeStampedModel):
+    """Téléphone d'un utilisateur inscrit aux notifications push (jeton Expo)."""
+
+    user = models.ForeignKey(
+        'accounts.User', on_delete=models.CASCADE, related_name='push_devices'
+    )
+    token = models.CharField(max_length=255, unique=True)
+    platform = models.CharField(max_length=20, blank=True, default='')
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+
+    def __str__(self):
+        return f'{self.user_id} · {self.platform}'

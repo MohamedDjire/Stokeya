@@ -2,10 +2,11 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from common.permissions import IsCompanyMember
 
-from .models import Notification
+from .models import Notification, PushDevice
 from .serializers import NotificationSerializer
 
 
@@ -33,3 +34,26 @@ class NotificationViewSet(viewsets.ReadOnlyModelViewSet):
     def mark_all_read(self, request):
         updated = self.get_queryset().filter(is_read=False).update(is_read=True)
         return Response({'updated': updated})
+
+
+class PushDeviceView(APIView):
+    """Inscription / désinscription d'un téléphone aux notifications push."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        token = str(request.data.get('token', '')).strip()
+        if not token or len(token) > 255:
+            return Response({'detail': 'Jeton manquant.'}, status=status.HTTP_400_BAD_REQUEST)
+        platform = str(request.data.get('platform', ''))[:20]
+        device, _ = PushDevice.objects.update_or_create(
+            token=token,
+            defaults={'user': request.user, 'platform': platform, 'is_active': True},
+        )
+        return Response({'id': device.id}, status=status.HTTP_201_CREATED)
+
+    def delete(self, request):
+        token = str(request.data.get('token', '') or request.query_params.get('token', '')).strip()
+        if token:
+            PushDevice.objects.filter(token=token, user=request.user).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
