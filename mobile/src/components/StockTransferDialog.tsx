@@ -1,80 +1,69 @@
-import { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
-import {
-  Button,
-  Dialog,
-  Divider,
-  HelperText,
-  IconButton,
-  Menu,
-  Portal,
-  Text,
-  TextInput,
-} from 'react-native-paper';
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { stockTransfer, type WarehouseItem } from '../api/stock';
 import type { Product } from '../api/auth';
 import { getApiErrorMessage } from '../api/errors';
+import ProductPicker from './ProductPicker';
+import Sheet from './ui/Sheet';
+import PickerField from './ui/PickerField';
+import { Button, EmptyState, Notice } from './ui/kit';
+import { Field } from './ui/forms';
+import { colors, radius, spacing, type } from '../theme/colors';
+import { success as hapticSuccess, tap } from '../utils/haptics';
 
-interface Line {
-  product_id: number;
-  product_name: string;
-  quantity: string;
-}
+type Line = { product: Product; quantity: string };
 
+/** Transfert entre entrepôts : départ, arrivée, puis les articles (ajout par recherche ou scan). */
 export default function StockTransferDialog({
-  visible,
-  warehouses,
-  products,
-  defaultFrom,
-  onDismiss,
-  onDone,
+  visible, warehouses, products, defaultFrom, onDismiss, onDone,
 }: {
   visible: boolean;
   warehouses: WarehouseItem[];
   products: Product[];
   defaultFrom: WarehouseItem | null;
   onDismiss: () => void;
-  onDone: () => void;
+  onDone: (message: string) => void;
 }) {
-  const [from, setFrom] = useState<WarehouseItem | null>(defaultFrom);
-  const [to, setTo] = useState<WarehouseItem | null>(null);
+  const [from, setFrom] = useState<number | null>(defaultFrom?.id ?? null);
+  const [to, setTo] = useState<number | null>(null);
   const [notes, setNotes] = useState('');
-  const [lines, setLines] = useState<Line[]>([{ product_id: 0, product_name: '', quantity: '1' }]);
+  const [lines, setLines] = useState<Line[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [fromMenu, setFromMenu] = useState(false);
-  const [toMenu, setToMenu] = useState(false);
-  const [productMenu, setProductMenu] = useState<number | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
-  const addLine = () => setLines([...lines, { product_id: 0, product_name: '', quantity: '1' }]);
-  const removeLine = (i: number) => setLines(lines.filter((_, idx) => idx !== i));
-  const setLine = (i: number, patch: Partial<Line>) =>
-    setLines(lines.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
-
-  const reset = () => {
-    setLines([{ product_id: 0, product_name: '', quantity: '1' }]);
-    setNotes('');
+  useEffect(() => {
+    if (!visible) return;
+    setFrom(defaultFrom?.id ?? warehouses[0]?.id ?? null);
     setTo(null);
+    setLines([]);
+    setNotes('');
     setError(null);
+  }, [visible, defaultFrom, warehouses]);
+
+  const addProduct = (p: Product) => {
+    setLines((prev) => (prev.some((l) => l.product.id === p.id)
+      ? prev.map((l) => (l.product.id === p.id ? { ...l, quantity: String(Number(l.quantity || 0) + 1) } : l))
+      : [...prev, { product: p, quantity: '1' }]));
   };
 
   const submit = async () => {
     setError(null);
-    const valid = lines.filter((l) => l.product_id && l.quantity);
-    if (!from || !to || from.id === to.id || valid.length === 0) {
-      setError('Choisissez deux entrepôts différents et au moins un produit.');
-      return;
-    }
+    const valid = lines.filter((l) => Number(l.quantity) > 0);
+    if (!from || !to) return setError('Choisissez l’entrepôt de départ et celui d’arrivée.');
+    if (from === to) return setError('Les deux entrepôts doivent être différents.');
+    if (!valid.length) return setError('Ajoutez au moins un article.');
     setSaving(true);
     try {
       await stockTransfer({
-        from_warehouse_id: from.id,
-        to_warehouse_id: to.id,
+        from_warehouse_id: from,
+        to_warehouse_id: to,
         notes,
-        items: valid.map((l) => ({ product_id: l.product_id, quantity: l.quantity })),
+        items: valid.map((l) => ({ product_id: l.product.id, quantity: l.quantity })),
       });
-      reset();
-      onDone();
+      hapticSuccess();
+      onDone(`Transfert créé (${valid.length} article${valid.length > 1 ? 's' : ''}).`);
     } catch (err) {
       setError(getApiErrorMessage(err));
     } finally {
@@ -82,93 +71,74 @@ export default function StockTransferDialog({
     }
   };
 
+  const options = warehouses.map((w) => ({ value: w.id, label: w.name, subtitle: w.branch_name }));
+
   return (
-    <Portal>
-      <Dialog visible={visible} onDismiss={onDismiss} style={styles.dialog}>
-        <Dialog.Title>Transfert entre entrepôts</Dialog.Title>
-        <Dialog.ScrollArea>
-          <ScrollView contentContainerStyle={styles.content}>
-            {error && <HelperText type="error" visible>{error}</HelperText>}
+    <>
+      <Sheet
+        visible={visible && !pickerOpen}
+        title="Transfert de stock"
+        subtitle="D’un entrepôt ou magasin à un autre"
+        onClose={onDismiss}
+        footer={(
+          <>
+            <Button label="Annuler" variant="outline" onPress={onDismiss} />
+            <Button label="Créer le transfert" icon="swap-horizontal" onPress={() => void submit()} loading={saving} style={{ flex: 1 }} />
+          </>
+        )}
+      >
+        {error ? <View style={{ marginBottom: spacing.md }}><Notice tone="error" message={error} /></View> : null}
+        <PickerField label="Depuis" icon="warehouse" value={from} onChange={(v) => setFrom(v as number | null)} options={options} />
+        <View style={styles.arrow}><MaterialCommunityIcons name="arrow-down" size={20} color={colors.textMuted} /></View>
+        <PickerField label="Vers" icon="map-marker-outline" value={to} onChange={(v) => setTo(v as number | null)} options={options.filter((o) => o.value !== from)} />
 
-            <Menu
-              visible={fromMenu}
-              onDismiss={() => setFromMenu(false)}
-              anchor={
-                <TextInput label="Depuis" mode="outlined" value={from?.name || ''} editable={false}
-                  right={<TextInput.Icon icon="menu-down" onPress={() => setFromMenu(true)} />}
-                  onPressIn={() => setFromMenu(true)} style={styles.input} />
-              }
+        <View style={styles.linesHead}>
+          <Text style={styles.label}>Articles ({lines.length})</Text>
+          <Button size="sm" variant="secondary" icon="plus" label="Ajouter" onPress={() => setPickerOpen(true)} />
+        </View>
+        {lines.length === 0 ? (
+          <EmptyState compact icon="package-variant" title="Aucun article" message="Ajoutez les produits à transférer." />
+        ) : lines.map((l) => (
+          <View key={l.product.id} style={styles.line}>
+            <Text style={styles.lineName} numberOfLines={2}>{l.product.name}</Text>
+            <TextInput
+              value={l.quantity}
+              onChangeText={(v) => setLines((prev) => prev.map((x) => (x.product.id === l.product.id ? { ...x, quantity: v.replace(/[^0-9.]/g, '') } : x)))}
+              keyboardType="decimal-pad"
+              selectTextOnFocus
+              accessibilityLabel={`Quantité de ${l.product.name}`}
+              style={styles.qty}
+            />
+            <Pressable
+              onPress={() => { tap(); setLines((prev) => prev.filter((x) => x.product.id !== l.product.id)); }}
+              accessibilityRole="button"
+              accessibilityLabel={`Retirer ${l.product.name}`}
+              style={styles.remove}
             >
-              {warehouses.map((w) => (
-                <Menu.Item key={w.id} title={`${w.name} (${w.branch_name})`}
-                  onPress={() => { setFrom(w); setFromMenu(false); }} />
-              ))}
-            </Menu>
-
-            <Menu
-              visible={toMenu}
-              onDismiss={() => setToMenu(false)}
-              anchor={
-                <TextInput label="Vers" mode="outlined" value={to?.name || ''} editable={false}
-                  right={<TextInput.Icon icon="menu-down" onPress={() => setToMenu(true)} />}
-                  onPressIn={() => setToMenu(true)} style={styles.input} />
-              }
-            >
-              {warehouses.filter((w) => w.id !== from?.id).map((w) => (
-                <Menu.Item key={w.id} title={`${w.name} (${w.branch_name})`}
-                  onPress={() => { setTo(w); setToMenu(false); }} />
-              ))}
-            </Menu>
-
-            <Divider style={styles.divider} />
-            <Text variant="labelLarge" style={styles.sectionLabel}>Articles</Text>
-
-            {lines.map((line, i) => (
-              <View key={i} style={styles.line}>
-                <View style={styles.lineProduct}>
-                  <Menu
-                    visible={productMenu === i}
-                    onDismiss={() => setProductMenu(null)}
-                    anchor={
-                      <TextInput label="Produit" mode="outlined" dense value={line.product_name} editable={false}
-                        right={<TextInput.Icon icon="menu-down" onPress={() => setProductMenu(i)} />}
-                        onPressIn={() => setProductMenu(i)} />
-                    }
-                  >
-                    {products.map((p) => (
-                      <Menu.Item key={p.id} title={p.name}
-                        onPress={() => { setLine(i, { product_id: p.id, product_name: p.name }); setProductMenu(null); }} />
-                    ))}
-                  </Menu>
-                </View>
-                <TextInput label="Qté" mode="outlined" dense keyboardType="decimal-pad" value={line.quantity}
-                  onChangeText={(v) => setLine(i, { quantity: v })} style={styles.lineQty} />
-                <IconButton icon="delete-outline" size={20} onPress={() => removeLine(i)} />
-              </View>
-            ))}
-
-            <Button icon="plus" onPress={addLine} style={styles.addBtn}>Ajouter un article</Button>
-
-            <TextInput label="Note (optionnel)" mode="outlined" value={notes} onChangeText={setNotes} style={styles.input} />
-          </ScrollView>
-        </Dialog.ScrollArea>
-        <Dialog.Actions>
-          <Button onPress={onDismiss}>Annuler</Button>
-          <Button mode="contained" loading={saving} onPress={submit}>Transférer</Button>
-        </Dialog.Actions>
-      </Dialog>
-    </Portal>
+              <MaterialCommunityIcons name="trash-can-outline" size={20} color={colors.textMuted} />
+            </Pressable>
+          </View>
+        ))}
+        <View style={{ height: spacing.md }} />
+        <Field label="Note" value={notes} onChangeText={setNotes} placeholder="Facultatif" />
+      </Sheet>
+      <ProductPicker visible={pickerOpen} products={products} onSelect={addProduct} onDismiss={() => setPickerOpen(false)} title="Article à transférer" />
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  dialog: { maxHeight: '85%' },
-  content: { paddingHorizontal: 24, paddingVertical: 8 },
-  input: { marginBottom: 10 },
-  divider: { marginVertical: 12 },
-  sectionLabel: { marginBottom: 8 },
-  line: { flexDirection: 'row', alignItems: 'center', marginBottom: 8, gap: 6 },
-  lineProduct: { flex: 2 },
-  lineQty: { flex: 1 },
-  addBtn: { alignSelf: 'flex-start', marginBottom: 8 },
+  arrow: { alignItems: 'center', marginTop: -6, marginBottom: 6 },
+  label: { ...type.caption, color: colors.textMuted },
+  linesHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.sm, marginBottom: spacing.sm },
+  line: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border,
+  },
+  lineName: { flex: 1, ...type.bodyStrong, color: colors.text },
+  qty: {
+    width: 76, height: 44, borderRadius: radius.sm + 2, borderWidth: 1, borderColor: colors.borderStrong,
+    textAlign: 'center', fontSize: 16, fontWeight: '800', color: colors.text,
+  },
+  remove: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });

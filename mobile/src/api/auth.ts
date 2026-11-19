@@ -88,6 +88,18 @@ export interface OptionItem {
   name: string;
 }
 
+export interface ProductAttribute {
+  name: string;
+  values: string[];
+}
+
+export interface WholesaleTierApi {
+  min_qty: string | number;
+  type: 'price' | 'percent' | 'amount';
+  value: string | number;
+  unit_price?: string | number;
+}
+
 export interface Product {
   id: number;
   name: string;
@@ -105,7 +117,11 @@ export interface Product {
   wholesale_min_qty?: string | number | null;
   wholesale_discount_type?: 'price' | 'percent' | 'amount';
   wholesale_discount_value?: string | null;
-  wholesale_tiers?: Array<{ min_qty: string | number; type: string; value: string | number; unit_price?: string | number }>;
+  /** Paliers de prix de gros (5 max), triés par quantité. */
+  wholesale_tiers?: WholesaleTierApi[];
+  /** Variantes boutique : tailles, couleurs… */
+  attributes?: ProductAttribute[];
+  packaging?: string;
   tax_rate: string;
   min_stock: string;
   max_stock: string | null;
@@ -253,6 +269,8 @@ export async function createProduct(payload: {
   wholesale_min_qty?: string;
   wholesale_discount_type?: 'price' | 'percent' | 'amount';
   wholesale_discount_value?: string | null;
+  wholesale_tiers?: Array<{ min_qty: string; type: 'price' | 'percent' | 'amount'; value: string }>;
+  attributes?: ProductAttribute[];
   tax_rate?: string;
   min_stock?: string;
   max_stock?: string;

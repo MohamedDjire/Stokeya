@@ -1,277 +1,221 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { Appbar, Button, Card, Checkbox, Chip, Searchbar, SegmentedButtons, Text, TextInput } from 'react-native-paper';
-import AppHeader from '../components/AppHeader';
+import { StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import Page, { PageHeader } from '../components/ui/Page';
+import { Badge, Button, Card, EmptyState, ListItem, LoadingView, Notice, Segmented, T } from '../components/ui/kit';
+import { Field } from '../components/ui/forms';
+import Sheet from '../components/ui/Sheet';
 import {
   createBranch,
   createWarehouse,
   fetchBranches,
-  fetchOnlineShop,
   fetchWarehouses,
-  shareShopLink,
   updateBranch,
-  updateOnlineShop,
   type Branch,
-  type OnlineShop,
   type Warehouse,
 } from '../api/sites';
+import { getApiErrorMessage } from '../api/errors';
 import { fetchSubscription, hasFeature, type Subscription } from '../api/subscription';
-import { colors, spacing } from '../theme/colors';
+import { colors, radius, spacing } from '../theme/colors';
+import { success as hapticSuccess } from '../utils/haptics';
+import type { AppStackParamList } from '../navigation/types';
 
-type Tab = 'main' | 'pos' | 'warehouses' | 'shop';
+type Tab = 'main' | 'pos' | 'warehouses';
+type EditTarget = { kind: 'pos'; branch?: Branch } | { kind: 'warehouse' } | { kind: 'main'; branch: Branch } | null;
 
 export default function SitesScreen() {
-  const navigation = useNavigation();
+  const navigation = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
   const [tab, setTab] = useState<Tab>('main');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [shop, setShop] = useState<OnlineShop | null>(null);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
-  const canOnlineShop = hasFeature(subscription, 'online_shop');
-  const [showPosForm, setShowPosForm] = useState(false);
-  const [posForm, setPosForm] = useState({ name: '', phone: '', address: '' });
-  const [whForm, setWhForm] = useState({ name: '' });
-  const [showWhForm, setShowWhForm] = useState(false);
+  const [edit, setEdit] = useState<EditTarget>(null);
+  const [form, setForm] = useState({ name: '', phone: '', address: '' });
+  const [error, setError] = useState<string | null>(null);
 
+  const canOnlineShop = hasFeature(subscription, 'online_shop');
   const main = useMemo(() => branches.find((b) => b.is_main) || null, [branches]);
   const posList = useMemo(() => branches.filter((b) => !b.is_main), [branches]);
-  const storageWh = useMemo(() => warehouses.filter((w) => !w.is_pos_stock), [warehouses]);
+  const storage = useMemo(() => warehouses.filter((w) => !w.is_pos_stock), [warehouses]);
 
   const load = useCallback(async () => {
-    const [b, w, s, sub] = await Promise.all([
-      fetchBranches(),
-      fetchWarehouses(),
-      fetchOnlineShop().catch(() => null),
-      fetchSubscription().catch(() => null),
-    ]);
-    setBranches(b);
-    setWarehouses(w);
-    setSubscription(sub);
-    if (s && (s as OnlineShop & { feature_available?: boolean }).feature_available !== false && s.id) {
-      setShop(s);
-    } else {
-      setShop(null);
+    try {
+      const [b, w, sub] = await Promise.all([fetchBranches(), fetchWarehouses(), fetchSubscription().catch(() => null)]);
+      setBranches(b);
+      setWarehouses(w);
+      setSubscription(sub);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => {
-    load().finally(() => setLoading(false));
-  }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => {
-    if (!canOnlineShop && tab === 'shop') setTab('main');
-  }, [canOnlineShop, tab]);
+  const open = (target: EditTarget) => {
+    setError(null);
+    if (target && 'branch' in target && target.branch) {
+      setForm({ name: target.branch.name, phone: target.branch.phone || '', address: target.branch.address || '' });
+    } else {
+      setForm({ name: '', phone: '', address: '' });
+    }
+    setEdit(target);
+  };
 
-  const createPos = async () => {
-    if (!posForm.name.trim()) return;
+  const save = async () => {
+    if (!edit || !form.name.trim()) {
+      setError('Le nom est obligatoire.');
+      return;
+    }
     setSaving(true);
+    setError(null);
     try {
-      await createBranch({ ...posForm, is_active: true });
-      setPosForm({ name: '', phone: '', address: '' });
-      setShowPosForm(false);
+      if (edit.kind === 'warehouse') {
+        if (!main) throw new Error('Aucun site principal.');
+        await createWarehouse({ name: form.name.trim(), branch: main.id, is_default: false, is_active: true, is_pos_stock: false });
+      } else if (edit.branch) {
+        await updateBranch(edit.branch.id, { name: form.name.trim(), phone: form.phone, address: form.address });
+      } else {
+        await createBranch({ name: form.name.trim(), phone: form.phone, address: form.address, is_active: true });
+      }
+      hapticSuccess();
+      setEdit(null);
       await load();
-    } catch {
-      Alert.alert('Erreur', 'Impossible de créer le point de vente (limite de plan ?).');
+    } catch (err) {
+      setError(getApiErrorMessage(err, edit.kind === 'warehouse'
+        ? 'Impossible de créer l’entrepôt : limite de votre pack atteinte ?'
+        : 'Enregistrement impossible (limite de votre pack ?).'));
     } finally {
       setSaving(false);
     }
   };
 
-  const createStorageWh = async () => {
-    if (!whForm.name.trim() || !main) return;
-    setSaving(true);
-    try {
-      await createWarehouse({
-        name: whForm.name,
-        branch: main.id,
-        is_default: false,
-        is_active: true,
-        is_pos_stock: false,
-      });
-      setWhForm({ name: '' });
-      setShowWhForm(false);
-      await load();
-    } catch {
-      Alert.alert('Erreur', 'Impossible de créer l\'entrepôt (pack Business requis ?).');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const saveShop = async () => {
-    if (!shop) return;
-    setSaving(true);
-    try {
-      const updated = await updateOnlineShop({
-        enabled: shop.enabled,
-        name: shop.name,
-        description: shop.description,
-        whatsapp: shop.whatsapp,
-        hours: shop.hours,
-        phone: shop.phone,
-        show_prices: shop.show_prices,
-        show_stock: shop.show_stock,
-      });
-      setShop(updated);
-      Alert.alert('OK', 'Boutique en ligne enregistrée.');
-    } catch {
-      Alert.alert('Erreur', 'Enregistrement impossible.');
-    } finally {
-      setSaving(false);
-    }
-  };
+  const sheetTitle = !edit ? '' : edit.kind === 'warehouse'
+    ? 'Nouvel entrepôt'
+    : edit.kind === 'main' ? 'Site principal' : edit.branch ? 'Modifier le point de vente' : 'Nouveau point de vente';
 
   return (
-    <View style={styles.container}>
-      <AppHeader>
-        <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <Appbar.Content
-          title="Sites & boutique"
-          subtitle={canOnlineShop ? 'Siège, POS, entrepôts, boutique en ligne' : 'Siège, POS, entrepôts'}
-        />
-      </AppHeader>
+    <Page
+      scroll
+      refreshing={refreshing}
+      onRefresh={() => { setRefreshing(true); void load(); }}
+      header={(
+        <PageHeader
+          title="Sites"
+          subtitle="Siège, points de vente et entrepôts"
+          actions={canOnlineShop ? [{ icon: 'storefront-outline', label: 'Boutique en ligne', onPress: () => navigation.navigate('OnlineShop') }] : []}
+        >
+          <Segmented
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'main', label: 'Siège' },
+              { value: 'pos', label: `Ventes (${posList.length})` },
+              { value: 'warehouses', label: `Entrepôts (${storage.length})` },
+            ]}
+          />
+        </PageHeader>
+      )}
+    >
+      {loading ? <LoadingView /> : null}
 
-      <SegmentedButtons
-        style={styles.tabs}
-        value={tab}
-        onValueChange={(v) => setTab(v as Tab)}
-        buttons={[
-          { value: 'main', label: 'Siège' },
-          { value: 'pos', label: 'POS' },
-          { value: 'warehouses', label: 'Entrepôts' },
-          ...(canOnlineShop ? [{ value: 'shop', label: 'En ligne' }] : []),
-        ]}
-      />
+      {!loading && tab === 'main' ? (
+        main ? (
+          <Card>
+            <View style={styles.rowTop}>
+              <T variant="heading" style={{ flex: 1 }}>{main.name}</T>
+              <Badge label="Principal" tone="primary" icon="star" />
+            </View>
+            <ListItem icon="map-marker-outline" title={main.address || 'Adresse non renseignée'} style={styles.flatItem} />
+            <ListItem icon="phone-outline" title={main.phone || 'Téléphone non renseigné'} style={styles.flatItem} />
+            <Notice tone="info" message="Le siège ne peut pas être supprimé. Les commandes de la boutique en ligne y sont préparées." />
+            <Button label="Modifier" icon="pencil-outline" variant="outline" onPress={() => open({ kind: 'main', branch: main })} style={{ marginTop: spacing.md }} />
+          </Card>
+        ) : (
+          <EmptyState icon="store-off-outline" title="Aucun site principal" message="Contactez le support si ce message persiste." />
+        )
+      ) : null}
 
-      {tab === 'main' && (
-        <ScrollView contentContainerStyle={styles.pad} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}>
-          {main ? (
-            <Card style={styles.card}>
-              <Card.Content>
-                <Text variant="titleMedium">{main.name}</Text>
-                <Chip compact style={styles.chip}>Principale</Chip>
-                <Text variant="bodySmall" style={styles.meta}>{main.address || '—'}</Text>
-                <Text variant="bodySmall" style={styles.meta}>{main.phone || '—'}</Text>
-                <Text variant="bodySmall" style={styles.meta}>
-                  Non supprimable. Les commandes web sont préparées ici.
-                </Text>
-              </Card.Content>
-            </Card>
+      {!loading && tab === 'pos' ? (
+        <>
+          <Button label="Nouveau point de vente" icon="plus" onPress={() => open({ kind: 'pos' })} style={{ marginBottom: spacing.md }} />
+          {posList.length ? (
+            <View style={styles.list}>
+              {posList.map((b, i) => (
+                <View key={b.id}>
+                  {i > 0 ? <View style={styles.sep} /> : null}
+                  <ListItem
+                    icon="storefront-outline"
+                    title={b.name}
+                    subtitle={[b.phone, b.address].filter(Boolean).join(' · ') || 'Aucune coordonnée'}
+                    right={b.is_active ? undefined : <Badge label="Inactif" tone="neutral" />}
+                    onPress={() => open({ kind: 'pos', branch: b })}
+                  />
+                </View>
+              ))}
+            </View>
           ) : (
-            <Text style={styles.empty}>Aucune boutique principale</Text>
+            <EmptyState icon="storefront-outline" title="Aucun point de vente" message="Ajoutez vos magasins secondaires pour suivre leur stock et leurs ventes séparément." />
           )}
-        </ScrollView>
-      )}
+        </>
+      ) : null}
 
-      {tab === 'pos' && (
-        <View style={styles.flex}>
-          <Button mode="contained" style={styles.padH} onPress={() => setShowPosForm(!showPosForm)}>
-            {showPosForm ? 'Fermer' : 'Nouveau point de vente'}
-          </Button>
-          {showPosForm && (
-            <View style={styles.form}>
-              <TextInput label="Nom" mode="outlined" value={posForm.name} onChangeText={(v) => setPosForm({ ...posForm, name: v })} style={styles.input} />
-              <TextInput label="Téléphone" mode="outlined" value={posForm.phone} onChangeText={(v) => setPosForm({ ...posForm, phone: v })} style={styles.input} />
-              <TextInput label="Adresse" mode="outlined" value={posForm.address} onChangeText={(v) => setPosForm({ ...posForm, address: v })} style={styles.input} />
-              <Button mode="contained" loading={saving} onPress={createPos}>Enregistrer</Button>
+      {!loading && tab === 'warehouses' ? (
+        <>
+          <Button label="Nouvel entrepôt" icon="plus" onPress={() => open({ kind: 'warehouse' })} style={{ marginBottom: spacing.md }} />
+          {storage.length ? (
+            <View style={styles.list}>
+              {storage.map((w, i) => (
+                <View key={w.id}>
+                  {i > 0 ? <View style={styles.sep} /> : null}
+                  <ListItem
+                    icon="warehouse"
+                    iconColor={colors.accent}
+                    title={w.name}
+                    subtitle={`Stockage · ${w.branch_name}`}
+                    meta={w.locations_count ? `${w.locations_count} emplacement(s)` : undefined}
+                    right={w.is_default ? <Badge label="Par défaut" tone="primary" /> : undefined}
+                  />
+                </View>
+              ))}
             </View>
+          ) : (
+            <EmptyState icon="warehouse" title="Aucun entrepôt de stockage" message="Séparez votre réserve de votre stock de vente." />
           )}
-          <FlatList
-            data={posList}
-            keyExtractor={(i) => String(i.id)}
-            refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
-            contentContainerStyle={styles.pad}
-            renderItem={({ item }) => (
-              <Card style={styles.card}>
-                <Card.Content>
-                  <Text variant="titleMedium">{item.name}</Text>
-                  <Text variant="bodySmall" style={styles.meta}>{item.phone || '—'} · {item.address || '—'}</Text>
-                </Card.Content>
-              </Card>
-            )}
-            ListEmptyComponent={<Text style={styles.empty}>Aucun point de vente</Text>}
-          />
-        </View>
-      )}
+        </>
+      ) : null}
 
-      {tab === 'warehouses' && (
-        <View style={styles.flex}>
-          <Button mode="contained" style={styles.padH} onPress={() => setShowWhForm(!showWhForm)}>
-            {showWhForm ? 'Fermer' : 'Nouvel entrepôt'}
-          </Button>
-          {showWhForm && (
-            <View style={styles.form}>
-              <TextInput label="Nom entrepôt" mode="outlined" value={whForm.name} onChangeText={(v) => setWhForm({ name: v })} style={styles.input} />
-              <Button mode="contained" loading={saving} onPress={createStorageWh}>Enregistrer</Button>
-            </View>
-          )}
-          <FlatList
-            data={storageWh}
-            keyExtractor={(i) => String(i.id)}
-            refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
-            contentContainerStyle={styles.pad}
-            renderItem={({ item }) => (
-              <Card style={styles.card}>
-                <Card.Content>
-                  <Text variant="titleMedium">{item.name}</Text>
-                  <Text variant="bodySmall" style={styles.meta}>Stockage · {item.branch_name}</Text>
-                </Card.Content>
-              </Card>
-            )}
-            ListEmptyComponent={<Text style={styles.empty}>Aucun entrepôt de stockage</Text>}
-          />
-        </View>
-      )}
-
-      {tab === 'shop' && shop && (
-        <ScrollView contentContainerStyle={styles.pad}>
-          <Text variant="titleSmall">Lien : /shop/{shop.slug}</Text>
-          <Text variant="bodySmall" style={styles.meta}>Court : /s/{shop.code}</Text>
-          <Button mode="outlined" icon="share-variant" style={styles.mt} onPress={() => shareShopLink(shop)}>
-            Partager le lien
-          </Button>
-          <Checkbox.Item
-            label="Boutique activée"
-            status={shop.enabled ? 'checked' : 'unchecked'}
-            onPress={() => setShop({ ...shop, enabled: !shop.enabled })}
-          />
-          <TextInput label="Nom" mode="outlined" value={shop.name} onChangeText={(v) => setShop({ ...shop, name: v })} style={styles.input} />
-          <TextInput label="Description" mode="outlined" value={shop.description} onChangeText={(v) => setShop({ ...shop, description: v })} style={styles.input} />
-          <TextInput label="WhatsApp" mode="outlined" value={shop.whatsapp} onChangeText={(v) => setShop({ ...shop, whatsapp: v })} style={styles.input} />
-          <TextInput label="Horaires" mode="outlined" value={shop.hours} onChangeText={(v) => setShop({ ...shop, hours: v })} style={styles.input} />
-          <Checkbox.Item
-            label="Afficher les prix"
-            status={shop.show_prices ? 'checked' : 'unchecked'}
-            onPress={() => setShop({ ...shop, show_prices: !shop.show_prices })}
-          />
-          <Checkbox.Item
-            label="Afficher le stock"
-            status={shop.show_stock ? 'checked' : 'unchecked'}
-            onPress={() => setShop({ ...shop, show_stock: !shop.show_stock })}
-          />
-          <Text variant="bodySmall" style={styles.meta}>Préparation : {shop.fulfillment_branch_name}</Text>
-          <Button mode="contained" loading={saving} onPress={saveShop}>Enregistrer</Button>
-        </ScrollView>
-      )}
-    </View>
+      <Sheet
+        visible={edit != null}
+        title={sheetTitle}
+        onClose={() => setEdit(null)}
+        footer={(
+          <>
+            <Button label="Annuler" variant="outline" onPress={() => setEdit(null)} />
+            <Button label="Enregistrer" icon="check" onPress={() => void save()} loading={saving} style={{ flex: 1 }} />
+          </>
+        )}
+      >
+        {error ? <View style={{ marginBottom: spacing.md }}><Notice tone="error" message={error} /></View> : null}
+        <Field label="Nom" required value={form.name} onChangeText={(v) => setForm({ ...form, name: v })} autoFocus />
+        {edit?.kind !== 'warehouse' ? (
+          <>
+            <Field label="Téléphone" keyboardType="phone-pad" value={form.phone} onChangeText={(v) => setForm({ ...form, phone: v })} />
+            <Field label="Adresse" value={form.address} onChangeText={(v) => setForm({ ...form, address: v })} placeholder="Quartier, rue, repère…" />
+          </>
+        ) : null}
+      </Sheet>
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  flex: { flex: 1 },
-  header: { backgroundColor: colors.surface },
-  tabs: { margin: spacing.md },
-  pad: { padding: spacing.md, gap: spacing.sm },
-  padH: { marginHorizontal: spacing.md, marginBottom: spacing.sm },
-  card: { marginBottom: spacing.sm },
-  meta: { color: colors.textMuted, marginTop: 4 },
-  chip: { alignSelf: 'flex-start', marginTop: 6 },
-  empty: { textAlign: 'center', marginTop: 40, color: colors.textMuted },
-  form: { padding: spacing.md, gap: spacing.sm, backgroundColor: colors.surface },
-  input: { marginBottom: spacing.sm },
-  mt: { marginTop: spacing.sm, marginBottom: spacing.sm },
+  rowTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  flatItem: { paddingHorizontal: 0, minHeight: 52, paddingVertical: 4 },
+  list: { borderRadius: radius.lg, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  sep: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 72 },
 });

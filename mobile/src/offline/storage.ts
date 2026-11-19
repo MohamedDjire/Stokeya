@@ -27,6 +27,11 @@ export type OfflineCatalogProduct = {
   name: string;
   sku: string;
   sale_price: string;
+  wholesale_price?: string | null;
+  wholesale_min_qty?: string | number | null;
+  /** Paliers de gros : la caisse hors ligne applique les mêmes prix qu'en ligne. */
+  wholesale_tiers?: Array<{ min_qty: string | number; unit_price?: string | number }> | null;
+  category_name?: string | null;
   image?: string | null;
   barcodes?: Array<{ code: string; is_primary: boolean }>;
   total_stock?: string;

@@ -10,6 +10,7 @@ export type MainTabParamList = {
   Produits: undefined;
   Caisse: undefined;
   Stock: undefined;
+  Plus: undefined;
 };
 
 export type AppStackParamList = {
@@ -26,11 +27,13 @@ export type AppStackParamList = {
   Profile: undefined;
   Users: undefined;
   Sites: undefined;
+  OnlineShop: undefined;
   Categories: undefined;
   Scan: undefined;
   Labels: undefined;
   Traceability: undefined;
   StockRequests: undefined;
   ShopOrders: undefined;
+  ShopOrderDetail: { orderId: number };
   Assistant: undefined;
 };

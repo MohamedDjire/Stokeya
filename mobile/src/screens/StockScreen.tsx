@@ -1,23 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import {
-  ActivityIndicator,
-  Appbar,
-  Button,
-  Card,
-  Chip,
-  Menu,
-  Searchbar,
-  Text,
-} from 'react-native-paper';
-import AppHeader from '../components/AppHeader';
-import TabPill from '../components/TabPill';
+import { FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import Page, { PageHeader } from '../components/ui/Page';
+import PickerField from '../components/ui/PickerField';
+import { Badge, Button, Card, Chip, ChipRow, EmptyState, ListItem, LoadingView, Notice, SearchField, StatTile, type IconName } from '../components/ui/kit';
 import { fetchProducts, type Product } from '../api/auth';
 import { getApiErrorMessage } from '../api/errors';
 import {
   cancelTransfer,
   fetchInventorySessions,
-  fetchProductRankings,
   fetchStockAlerts,
   fetchStockDashboard,
   fetchStockListItems,
@@ -28,10 +19,8 @@ import {
   MOVEMENT_LABELS,
   receiveTransfer,
   shipTransfer,
-  TRANSFER_STATUS_COLORS,
   TRANSFER_STATUS_LABELS,
   type InventorySession,
-  type ProductRanking,
   type StockAlert,
   type StockDashboardData,
   type StockListItem,
@@ -39,116 +28,89 @@ import {
   type StockTransfer,
   type WarehouseItem,
 } from '../api/stock';
+import { cacheInvalidate } from '../api/cache';
+import { API_BASE_URL } from '../config/api';
 import StockTransferDialog from '../components/StockTransferDialog';
 import StockEntryExitDialog from '../components/StockEntryExitDialog';
 import InventorySessionDialog from '../components/InventorySessionDialog';
-import QuickStockEntry from '../components/QuickStockEntry';
-import { colors, radius, spacing } from '../theme/colors';
+import { colors, radius, spacing, type } from '../theme/colors';
 import { assertWritable } from '../subscription/lock';
+import { formatDate, formatMoneyCompact, formatNumber } from '../utils/format';
+import { tap } from '../utils/haptics';
+import { useResponsive } from '../hooks/useResponsive';
 
 type TabKey = 'stock' | 'movements' | 'transfers' | 'inventory' | 'alerts';
 
-const STATUS_FILTERS: Array<{ value: string; label: string }> = [
-  { value: '', label: 'Tous' },
-  { value: 'ok', label: 'OK' },
-  { value: 'low', label: 'Faible' },
-  { value: 'out_of_stock', label: 'Rupture' },
-];
+const STATUS: Record<string, { label: string; tone: 'success' | 'warning' | 'error' }> = {
+  ok: { label: 'OK', tone: 'success' },
+  low: { label: 'Faible', tone: 'warning' },
+  out_of_stock: { label: 'Rupture', tone: 'error' },
+};
 
-function statusColor(status: string) {
-  if (status === 'out_of_stock') return '#B71C1C';
-  if (status === 'low') return '#E65100';
-  return '#2E7D32';
-}
-
-function statusLabel(status: string) {
-  if (status === 'out_of_stock') return 'Rupture';
-  if (status === 'low') return 'Faible';
-  return 'OK';
+function imageUrl(image: string | null | undefined) {
+  if (!image) return undefined;
+  if (/^(https?:|file:|data:|blob:)/.test(image)) return image;
+  return `${API_BASE_URL.replace(/\/api\/v1\/?$/, '')}${image.startsWith('/') ? '' : '/'}${image}`;
 }
 
 export default function StockScreen() {
+  const { isTablet } = useResponsive();
   const [warehouses, setWarehouses] = useState<WarehouseItem[]>([]);
   const [warehouse, setWarehouse] = useState<WarehouseItem | null>(null);
-  const [warehouseMenuVisible, setWarehouseMenuVisible] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabKey>('stock');
-
+  const [tab, setTab] = useState<TabKey>('stock');
   const [dashboard, setDashboard] = useState<StockDashboardData | null>(null);
-  const [rankings, setRankings] = useState<{ top_sold: ProductRanking[]; least_sold: ProductRanking[] } | null>(null);
-
-  const [listItems, setListItems] = useState<StockListItem[]>([]);
+  const [items, setItems] = useState<StockListItem[]>([]);
   const [listLoading, setListLoading] = useState(false);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-
+  const [status, setStatus] = useState('');
   const [movements, setMovements] = useState<StockMovementItem[]>([]);
   const [transfers, setTransfers] = useState<StockTransfer[]>([]);
   const [inventories, setInventories] = useState<InventorySession[]>([]);
   const [alerts, setAlerts] = useState<StockAlert[]>([]);
-  const [sectionLoading, setSectionLoading] = useState(false);
-  const [transferActionId, setTransferActionId] = useState<number | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-
+  const [busyTransfer, setBusyTransfer] = useState<number | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [move, setMove] = useState<{ visible: boolean; mode: 'entry' | 'exit'; productId?: number }>({ visible: false, mode: 'entry' });
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [inventory, setInventory] = useState<{ visible: boolean; sessionId: number | null }>({ visible: false, sessionId: null });
 
-  const [entryExit, setEntryExit] = useState<{ visible: boolean; mode: 'entry' | 'exit'; productId?: number }>({
-    visible: false,
-    mode: 'entry',
-  });
-  const [transferVisible, setTransferVisible] = useState(false);
-  const [inventoryDialog, setInventoryDialog] = useState<{ visible: boolean; sessionId: number | null }>({ visible: false, sessionId: null });
+  const flash = (tone: 'success' | 'error', text: string) => {
+    setNotice({ tone, text });
+    setTimeout(() => setNotice((n) => (n?.text === text ? null : n)), 4000);
+  };
 
-  const loadDashboard = useCallback(async (warehouseId: number) => {
-    try {
-      setDashboard(await fetchStockDashboard(warehouseId));
-    } catch {
-      // ignore
-    }
+  const loadSections = useCallback(async (whId: number) => {
+    const [d, m, a, t, i] = await Promise.all([
+      fetchStockDashboard(whId).catch(() => null),
+      fetchStockMovements(whId).catch(() => []),
+      fetchStockAlerts(whId).catch(() => []),
+      fetchStockTransfers(whId).catch(() => []),
+      fetchInventorySessions(whId).catch(() => []),
+    ]);
+    setDashboard(d);
+    setMovements(m);
+    setAlerts(a);
+    setTransfers(t);
+    setInventories(i);
   }, []);
 
-  const loadSections = useCallback(async (warehouseId: number) => {
-    setSectionLoading(true);
-    try {
-      const [movementData, alertData, transferData, inventoryData] = await Promise.all([
-        fetchStockMovements(warehouseId),
-        fetchStockAlerts(warehouseId),
-        fetchStockTransfers(warehouseId),
-        fetchInventorySessions(warehouseId),
-      ]);
-      setMovements(movementData);
-      setAlerts(alertData);
-      setTransfers(transferData);
-      setInventories(inventoryData);
-    } finally {
-      setSectionLoading(false);
-    }
-  }, []);
-
-  const loadList = useCallback(async (warehouseId: number, q: string, status: string) => {
+  const loadList = useCallback(async (whId: number, q: string, st: string) => {
     setListLoading(true);
     try {
-      const { results } = await fetchStockListItems({
-        warehouse: warehouseId,
-        search: q || undefined,
-        status: status || undefined,
-        page: 1,
-        page_size: 100,
-      });
-      setListItems(results);
+      const { results } = await fetchStockListItems({ warehouse: whId, search: q || undefined, status: st || undefined, page: 1, page_size: 100 });
+      setItems(results);
     } finally {
       setListLoading(false);
     }
   }, []);
 
-  const loadAll = useCallback(async (warehouseId: number) => {
-    await Promise.all([
-      loadDashboard(warehouseId),
-      loadSections(warehouseId),
-      loadList(warehouseId, search, statusFilter),
-    ]);
-  }, [loadDashboard, loadSections, loadList, search, statusFilter]);
+  const reload = useCallback(async () => {
+    if (!warehouse) return;
+    cacheInvalidate('stock:');
+    await Promise.all([loadSections(warehouse.id), loadList(warehouse.id, search, status)]);
+  }, [warehouse, loadSections, loadList, search, status]);
 
   useEffect(() => {
     let cancelled = false;
@@ -157,460 +119,337 @@ export default function StockScreen() {
         const whs = await fetchWarehouses();
         if (cancelled) return;
         setWarehouses(whs);
-        const selected = whs.find((w) => w.is_default) || whs[0] || null;
-        setWarehouse(selected);
-        setLoading(false);
-        void fetchProducts().then((prods) => { if (!cancelled) setProducts(prods); });
-        void fetchProductRankings().then((ranks) => { if (!cancelled) setRankings(ranks); });
-      } catch {
+        setWarehouse(whs.find((w) => w.is_default) || whs[0] || null);
+        void fetchProducts().then((p) => { if (!cancelled) setProducts(p); }).catch(() => undefined);
+      } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleSelectWarehouse = (w: WarehouseItem) => {
-    setWarehouse(w);
-    setWarehouseMenuVisible(false);
-  };
-
-  const handleRefresh = async () => {
-    if (!warehouse) return;
-    setRefreshing(true);
-    try {
-      await loadAll(warehouse.id);
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  const handleSearch = (v: string) => {
-    setSearch(v);
-  };
+  useEffect(() => { if (warehouse) void loadSections(warehouse.id); }, [warehouse, loadSections]);
 
   useEffect(() => {
-    if (!warehouse) return;
-    void loadDashboard(warehouse.id);
-    void loadSections(warehouse.id);
-  }, [warehouse, loadDashboard, loadSections]);
-
-  useEffect(() => {
-    if (!warehouse) return;
-    const t = setTimeout(() => {
-      void loadList(warehouse.id, search, statusFilter);
-    }, search ? 280 : 0);
+    if (!warehouse) return undefined;
+    const t = setTimeout(() => { void loadList(warehouse.id, search, status); }, search ? 280 : 0);
     return () => clearTimeout(t);
-  }, [search, warehouse, statusFilter, loadList]);
+  }, [search, status, warehouse, loadList]);
 
-  const handleStatusFilter = (v: string) => {
-    setStatusFilter(v);
-    setActiveTab('stock');
+  const openMove = (mode: 'entry' | 'exit', productId?: number) => {
+    if (!assertWritable()) return;
+    setMove({ visible: true, mode, productId });
   };
 
-  const runTransferAction = async (id: number, action: 'ship' | 'receive' | 'cancel') => {
-    if (!assertWritable()) return;
-    if (!warehouse) return;
-    setActionError(null);
-    setTransferActionId(id);
+  const transferAction = async (id: number, action: 'ship' | 'receive' | 'cancel') => {
+    if (!assertWritable() || !warehouse) return;
+    setBusyTransfer(id);
     try {
-      const fn = { ship: shipTransfer, receive: receiveTransfer, cancel: cancelTransfer }[action];
-      await fn(id);
+      await { ship: shipTransfer, receive: receiveTransfer, cancel: cancelTransfer }[action](id);
       await loadSections(warehouse.id);
+      flash('success', action === 'ship' ? 'Transfert expédié.' : action === 'receive' ? 'Transfert reçu, stock mis à jour.' : 'Transfert annulé.');
     } catch (err) {
-      setActionError(getApiErrorMessage(err));
+      flash('error', getApiErrorMessage(err));
     } finally {
-      setTransferActionId(null);
+      setBusyTransfer(null);
     }
   };
 
-  const openEntry = (productId?: number) => {
-    if (!assertWritable()) return;
-    setEntryExit({ visible: true, mode: 'entry', productId });
-  };
-  const openExit = (productId?: number) => {
-    if (!assertWritable()) return;
-    setEntryExit({ visible: true, mode: 'exit', productId });
+  const done = (message: string) => {
+    flash('success', message);
+    void reload();
+    void fetchProducts().then(setProducts).catch(() => undefined);
   };
 
-  const kpis = [
-    { key: 'all', label: 'Produits', value: dashboard?.products_count ?? 0, status: '', color: colors.primary },
-    { key: 'out', label: 'Ruptures', value: dashboard?.out_of_stock ?? 0, status: 'out_of_stock', color: '#C62828' },
-    { key: 'low', label: 'Stock faible', value: dashboard?.low_stock ?? 0, status: 'low', color: colors.coral },
-    { key: 'value', label: 'Valeur', value: `${Math.round(Number(dashboard?.stock_value || 0)).toLocaleString('fr-FR')} F`, status: null, color: '#2E7D32' },
+  const actions: Array<{ label: string; icon: IconName; color: string; onPress: () => void; disabled?: boolean }> = [
+    { label: 'Entrée', icon: 'tray-arrow-down', color: colors.success, onPress: () => openMove('entry') },
+    { label: 'Sortie', icon: 'tray-arrow-up', color: colors.error, onPress: () => openMove('exit') },
+    { label: 'Transfert', icon: 'swap-horizontal', color: colors.info, onPress: () => { if (assertWritable()) setTransferOpen(true); }, disabled: warehouses.length < 2 },
+    { label: 'Inventaire', icon: 'clipboard-check-outline', color: colors.accent, onPress: () => { if (assertWritable()) setInventory({ visible: true, sessionId: null }); } },
   ];
 
-  const listHeader = (
-    <View>
-      <QuickStockEntry
-        warehouses={warehouses}
-        products={products}
-        defaultWarehouse={warehouse}
-        onDone={() => { if (warehouse) loadAll(warehouse.id); }}
-        onOpenAdvanced={(productId) => openEntry(productId)}
-      />
+  const tabs: Array<{ key: TabKey; label: string; count?: number }> = [
+    { key: 'stock', label: 'Mes stocks' },
+    { key: 'movements', label: 'Mouvements', count: movements.length },
+    { key: 'transfers', label: 'Transferts', count: transfers.filter((t) => ['pending', 'shipped', 'in_transit'].includes(t.status)).length || undefined },
+    { key: 'inventory', label: 'Inventaires', count: inventories.length || undefined },
+    { key: 'alerts', label: 'Alertes', count: alerts.length || undefined },
+  ];
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.statsRow}>
-        {kpis.map((kpi) => (
+  const refresh = (
+    <RefreshControl refreshing={refreshing} tintColor={colors.primary} colors={[colors.primary]} onRefresh={() => { setRefreshing(true); void reload().finally(() => setRefreshing(false)); }} />
+  );
+
+  const stockHeader = (
+    <View>
+      <View style={styles.actions}>
+        {actions.map((a) => (
           <Pressable
-            key={kpi.key}
-            onPress={() => {
-              if (kpi.status === null) return;
-              void handleStatusFilter(kpi.status);
-            }}
+            key={a.label}
+            onPress={() => { tap(); a.onPress(); }}
+            disabled={a.disabled}
+            accessibilityRole="button"
+            accessibilityLabel={a.label}
+            accessibilityState={{ disabled: a.disabled }}
+            style={({ pressed }) => [styles.action, pressed && styles.pressed, a.disabled && { opacity: 0.4 }]}
           >
-            <Card style={styles.statCard}>
-              <Card.Content>
-                <Text variant="labelMedium" style={{ color: colors.textMuted }}>{kpi.label}</Text>
-                <Text variant="titleMedium" style={[styles.statValue, { color: kpi.color }]}>{kpi.value}</Text>
-              </Card.Content>
-            </Card>
+            <View style={[styles.actionIcon, { backgroundColor: `${a.color}17` }]}>
+              <MaterialCommunityIcons name={a.icon} size={22} color={a.color} />
+            </View>
+            <Text style={styles.actionText} numberOfLines={1} maxFontSizeMultiplier={1.3}>{a.label}</Text>
           </Pressable>
         ))}
-      </ScrollView>
-
-      {rankings && rankings.top_sold.length > 0 ? (
-        <Card style={styles.rankCard}>
-          <Card.Content>
-            <Text variant="titleSmall" style={styles.rankTitle}>Top ventes (90 j)</Text>
-            {rankings.top_sold.slice(0, 3).map((p, i) => (
-              <View key={p.product_id} style={styles.rankRow}>
-                <Text variant="bodyMedium">{i + 1}. {p.name}</Text>
-                <Text variant="bodySmall">{p.qty_sold} vendus</Text>
-              </View>
-            ))}
-          </Card.Content>
-        </Card>
-      ) : null}
-
-      <Searchbar
-        placeholder="Rechercher un produit…"
-        value={search}
-        onChangeText={handleSearch}
-        style={styles.search}
-      />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.filterRow}>
-        {STATUS_FILTERS.map((f) => (
-          <TabPill
-            key={f.value}
-            label={f.label}
-            selected={statusFilter === f.value}
-            onPress={() => handleStatusFilter(f.value)}
-          />
+      </View>
+      <View style={styles.kpis}>
+        <StatTile label="Valeur" value={formatMoneyCompact(dashboard?.stock_value)} icon="cash-multiple" style={styles.kpi} />
+        <StatTile label="Produits" value={formatNumber(dashboard?.products_count ?? 0)} icon="package-variant" color={colors.secondary} onPress={() => setStatus('')} style={styles.kpi} />
+        <StatTile label="Faible" value={formatNumber(dashboard?.low_stock ?? 0)} icon="alert-outline" color={colors.warning} onPress={() => setStatus('low')} style={styles.kpi} />
+        <StatTile label="Rupture" value={formatNumber(dashboard?.out_of_stock ?? 0)} icon="close-octagon-outline" color={colors.error} onPress={() => setStatus('out_of_stock')} style={styles.kpi} />
+      </View>
+      <SearchField value={search} onChangeText={setSearch} placeholder="Rechercher un produit" style={{ marginTop: spacing.md }} />
+      <ChipRow style={{ paddingVertical: spacing.sm }}>
+        {[['', 'Tous'], ['ok', 'En stock'], ['low', 'Faible'], ['out_of_stock', 'Rupture']].map(([v, l]) => (
+          <Chip key={v} label={l} selected={status === v} onPress={() => setStatus(v)} />
         ))}
-      </ScrollView>
-      <Text style={styles.tip}>Astuce : « + Stock » sur une ligne ajoute ce produit.</Text>
+      </ChipRow>
     </View>
   );
 
-  return (
-    <View style={styles.container}>
-      <AppHeader>
-        <Appbar.Content title="Gestion des stocks" subtitle="Ajoutez et suivez en quelques clics" />
-      </AppHeader>
+  const renderStock = ({ item }: { item: StockListItem }) => {
+    const st = STATUS[item.status] || STATUS.ok;
+    const img = imageUrl(item.image);
+    return (
+      <View style={styles.row}>
+        {img ? <Image source={{ uri: img }} style={styles.thumb} /> : (
+          <View style={[styles.thumb, styles.thumbEmpty]}><MaterialCommunityIcons name="package-variant" size={22} color={colors.primary} /></View>
+        )}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.rowName} numberOfLines={2}>{item.name}</Text>
+          <Text style={styles.rowMeta} numberOfLines={1}>{[item.sku, item.category_name].filter(Boolean).join(' · ') || item.warehouse_name}</Text>
+          <View style={styles.rowBadges}>
+            <Badge label={st.label} tone={st.tone} />
+            {Number(item.reserved_quantity) > 0 ? <Badge label={`${formatNumber(item.reserved_quantity)} réservé(s)`} tone="info" /> : null}
+          </View>
+        </View>
+        <View style={styles.qtyCol}>
+          <Text style={[styles.qty, item.status === 'out_of_stock' && { color: colors.error }]} accessibilityLabel={`${formatNumber(item.quantity)} en stock`}>
+            {formatNumber(item.quantity)}
+          </Text>
+          <View style={styles.qtyBtns}>
+            <Pressable onPress={() => openMove('exit', item.product_id)} accessibilityRole="button" accessibilityLabel={`Retirer du stock : ${item.name}`} hitSlop={4} style={[styles.miniBtn, { backgroundColor: colors.errorSoft }]}>
+              <MaterialCommunityIcons name="minus" size={18} color={colors.error} />
+            </Pressable>
+            <Pressable onPress={() => openMove('entry', item.product_id)} accessibilityRole="button" accessibilityLabel={`Ajouter du stock : ${item.name}`} hitSlop={4} style={[styles.miniBtn, { backgroundColor: colors.successSoft }]}>
+              <MaterialCommunityIcons name="plus" size={18} color={colors.success} />
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    );
+  };
 
-      {loading ? (
-        <ActivityIndicator style={styles.loader} size="large" />
+  const listProps = {
+    refreshControl: refresh,
+    contentContainerStyle: styles.list,
+    keyboardShouldPersistTaps: 'handled' as const,
+    ItemSeparatorComponent: () => <View style={{ height: spacing.sm }} />,
+  };
+
+  return (
+    <Page
+      scroll={false}
+      header={(
+        <PageHeader back={false} title="Stock" subtitle={warehouse ? `${warehouse.name} · ${warehouse.branch_name}` : 'Suivi de vos quantités'}>
+          {warehouses.length > 1 ? (
+            <PickerField
+              label="Entrepôt"
+              icon="warehouse"
+              value={warehouse?.id ?? null}
+              onChange={(v) => setWarehouse(warehouses.find((w) => w.id === v) || null)}
+              options={warehouses.map((w) => ({ value: w.id, label: w.name, subtitle: w.branch_name }))}
+            />
+          ) : null}
+          <ChipRow style={warehouses.length > 1 ? { marginTop: -spacing.xs } : undefined}>
+            {tabs.map((t) => <Chip key={t.key} label={t.label} count={t.count} selected={tab === t.key} onPress={() => setTab(t.key)} />)}
+          </ChipRow>
+        </PageHeader>
+      )}
+    >
+      {notice ? <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.md }}><Notice tone={notice.tone} message={notice.text} /></View> : null}
+
+      {loading ? <LoadingView /> : !warehouse ? (
+        <EmptyState icon="warehouse" title="Aucun entrepôt" message="Créez un site ou un entrepôt dans « Plus › Sites »." />
       ) : (
         <>
-          <View style={styles.toolbar}>
-            <Menu
-              visible={warehouseMenuVisible}
-              onDismiss={() => setWarehouseMenuVisible(false)}
-              anchor={
-                <Button mode="outlined" icon="menu-down" onPress={() => setWarehouseMenuVisible(true)}>
-                  {warehouse?.name || 'Entrepôt'}
-                </Button>
-              }
-            >
-              {warehouses.map((w) => (
-                <Menu.Item key={w.id} title={`${w.name} (${w.branch_name})`} onPress={() => handleSelectWarehouse(w)} />
-              ))}
-            </Menu>
-
-            <View style={styles.actions}>
-              <Button mode="contained" icon="plus" compact buttonColor="#2E7D32" onPress={() => openEntry()}>
-                Ajouter
-              </Button>
-              <Button mode="outlined" icon="minus" compact textColor={colors.error} onPress={() => openExit()}>
-                Retirer
-              </Button>
-              <Button mode="outlined" icon="swap-horizontal" compact
-                disabled={warehouses.length < 2} onPress={() => { if (!assertWritable()) return; setTransferVisible(true); }}>
-                Transférer
-              </Button>
-              <Button mode="outlined" icon="clipboard-check-outline" compact
-                disabled={!warehouse} onPress={() => { if (!assertWritable()) return; setInventoryDialog({ visible: true, sessionId: null }); }}>
-                Inventaire
-              </Button>
-            </View>
-          </View>
-
-          <View style={styles.tabsBar}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.tabsScroll}
-              contentContainerStyle={styles.tabs}
-            >
-              <TabPill label="Mes stocks" selected={activeTab === 'stock'} onPress={() => setActiveTab('stock')} />
-              <TabPill label={`Mouvements (${movements.length})`} selected={activeTab === 'movements'} onPress={() => setActiveTab('movements')} />
-              <TabPill label={`Transferts (${transfers.length})`} selected={activeTab === 'transfers'} onPress={() => setActiveTab('transfers')} />
-              <TabPill label={`Inventaires (${inventories.length})`} selected={activeTab === 'inventory'} onPress={() => setActiveTab('inventory')} />
-              <TabPill label={`Alertes (${alerts.length})`} selected={activeTab === 'alerts'} onPress={() => setActiveTab('alerts')} />
-            </ScrollView>
-          </View>
-
-          {actionError && (
-            <Text style={styles.actionError} onPress={() => setActionError(null)}>{actionError}</Text>
-          )}
-
-          {activeTab === 'stock' && (
+          {tab === 'stock' ? (
             <FlatList
-              data={listItems}
-              keyExtractor={(item) => item.id.toString()}
-              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
-              contentContainerStyle={styles.list}
-              ListHeaderComponent={listHeader}
-              ListEmptyComponent={
-                listLoading ? <ActivityIndicator style={styles.loader} /> : <Text style={styles.empty}>Aucun produit trouvé</Text>
-              }
-              renderItem={({ item }) => (
-                <Card style={styles.card}>
-                  <Card.Content>
-                    <View style={styles.row}>
-                      <Text variant="titleMedium" style={styles.flexShrink}>{item.name}</Text>
-                      <Text style={{ color: statusColor(item.status), fontWeight: '700' }}>{statusLabel(item.status)}</Text>
-                    </View>
-                    <Text variant="bodySmall" style={styles.meta}>
-                      {item.sku ? `SKU ${item.sku}` : 'Sans SKU'} · {item.warehouse_name}
-                    </Text>
-                    <View style={styles.row}>
-                      <Text>Stock {item.quantity}</Text>
-                      <Text>Dispo {item.available_quantity}</Text>
-                    </View>
-                    <View style={styles.rowActions}>
-                      <Button
-                        mode="contained"
-                        compact
-                        buttonColor="#2E7D32"
-                        onPress={() => openEntry(item.product_id)}
-                      >
-                        + Stock
-                      </Button>
-                      <Button mode="text" compact textColor={colors.error} onPress={() => openExit(item.product_id)}>
-                        Retirer
-                      </Button>
-                    </View>
-                  </Card.Content>
-                </Card>
-              )}
+              {...listProps}
+              data={items}
+              key={isTablet ? 'stock-2' : 'stock-1'}
+              numColumns={isTablet ? 2 : 1}
+              columnWrapperStyle={isTablet ? { gap: spacing.sm } : undefined}
+              keyExtractor={(i) => String(i.id)}
+              ListHeaderComponent={stockHeader}
+              renderItem={renderStock}
+              ListEmptyComponent={listLoading ? <LoadingView /> : <EmptyState icon="magnify" title="Aucun produit trouvé" message={search || status ? 'Changez la recherche ou le filtre.' : 'Ajoutez du stock avec le bouton « Entrée ».'} />}
             />
-          )}
+          ) : null}
 
-          {activeTab === 'movements' && (
+          {tab === 'movements' ? (
             <FlatList
+              {...listProps}
               data={movements}
-              keyExtractor={(item) => item.id.toString()}
-              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
-              contentContainerStyle={styles.list}
-              ListEmptyComponent={
-                sectionLoading ? <ActivityIndicator style={styles.loader} /> : <Text style={styles.empty}>Aucun mouvement</Text>
-              }
-              renderItem={({ item }) => (
-                <Card style={styles.card}>
-                  <Card.Content>
-                    <View style={styles.row}>
-                      <Text variant="titleSmall">{item.product_name}</Text>
-                      <Text style={{ color: item.movement_type === 'in' ? '#2E7D32' : '#C62828', fontWeight: '700' }}>
-                        {item.movement_type === 'in' ? '+' : '-'}{item.quantity}
-                      </Text>
-                    </View>
-                    <Text variant="bodySmall">{MOVEMENT_LABELS[item.movement_type] || item.movement_type} · {item.reference || item.notes || 'Sans motif'} — {item.created_by}</Text>
-                    <Text variant="bodySmall">{new Date(item.created_at).toLocaleString('fr-FR')}</Text>
-                  </Card.Content>
-                </Card>
-              )}
-            />
-          )}
-
-          {activeTab === 'transfers' && (
-            <FlatList
-              data={transfers}
-              keyExtractor={(item) => item.id.toString()}
-              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
-              contentContainerStyle={styles.list}
-              ListEmptyComponent={
-                sectionLoading ? <ActivityIndicator style={styles.loader} /> : <Text style={styles.empty}>Aucun transfert</Text>
-              }
+              keyExtractor={(i) => String(i.id)}
+              ListEmptyComponent={<EmptyState icon="swap-vertical" title="Aucun mouvement" message="Les entrées, sorties et ventes apparaîtront ici." />}
               renderItem={({ item }) => {
-                const busy = transferActionId === item.id;
+                const incoming = ['in', 'purchase', 'return'].includes(item.movement_type) || (item.movement_type === 'adjustment' && Number(item.quantity) > 0);
                 return (
-                  <Card style={styles.card}>
-                    <Card.Content>
-                      <View style={styles.row}>
-                        <Text variant="titleSmall" style={styles.flexShrink}>{item.from_warehouse} → {item.to_warehouse}</Text>
-                        <Chip compact textStyle={styles.transferStatusText}
-                          style={{ backgroundColor: TRANSFER_STATUS_COLORS[item.status] || colors.primary }}>
-                          {TRANSFER_STATUS_LABELS[item.status] || item.status}
-                        </Chip>
-                      </View>
-                      <Text variant="bodySmall">{item.items.map((it) => `${it.product_name} (${it.quantity})`).join(', ')}</Text>
-                      <Text variant="bodySmall">{item.created_by} — {new Date(item.created_at).toLocaleString('fr-FR')}</Text>
+                  <ListItem
+                    style={styles.card}
+                    icon={incoming ? 'arrow-down-bold' : 'arrow-up-bold'}
+                    iconColor={incoming ? colors.success : colors.error}
+                    title={item.product_name}
+                    subtitle={`${MOVEMENT_LABELS[item.movement_type] || item.movement_type} · ${item.reference || item.notes || 'Sans motif'}`}
+                    meta={`${formatDate(item.created_at, true)}${item.created_by ? ` · ${item.created_by}` : ''}`}
+                    right={<Text style={[styles.moveQty, { color: incoming ? colors.success : colors.error }]}>{incoming ? '+' : '−'}{formatNumber(Math.abs(Number(item.quantity)))}</Text>}
+                  />
+                );
+              }}
+            />
+          ) : null}
+
+          {tab === 'transfers' ? (
+            <FlatList
+              {...listProps}
+              data={transfers}
+              keyExtractor={(i) => String(i.id)}
+              ListHeaderComponent={warehouses.length > 1 ? <Button label="Nouveau transfert" icon="swap-horizontal" onPress={() => { if (assertWritable()) setTransferOpen(true); }} style={{ marginBottom: spacing.md }} /> : undefined}
+              ListEmptyComponent={<EmptyState icon="truck-fast-outline" title="Aucun transfert" message={warehouses.length > 1 ? 'Déplacez du stock entre vos entrepôts et magasins.' : 'Ajoutez un deuxième entrepôt pour transférer du stock.'} />}
+              renderItem={({ item }) => {
+                const busy = busyTransfer === item.id;
+                const open = ['pending', 'shipped', 'in_transit'].includes(item.status);
+                return (
+                  <Card>
+                    <View style={styles.transferHead}>
+                      <Text style={styles.transferRoute} numberOfLines={2}>{item.from_warehouse} → {item.to_warehouse}</Text>
+                      <Badge label={TRANSFER_STATUS_LABELS[item.status] || item.status} tone={item.status === 'received' ? 'success' : item.status === 'cancelled' ? 'error' : open ? 'info' : 'neutral'} />
+                    </View>
+                    <Text style={styles.rowMeta} numberOfLines={3}>{item.items.map((it) => `${it.product_name} × ${formatNumber(it.quantity)}`).join(', ')}</Text>
+                    <Text style={styles.transferDate}>{formatDate(item.created_at, true)} · {item.created_by}</Text>
+                    {open ? (
                       <View style={styles.transferActions}>
-                        {item.status === 'pending' && (
-                          <Button mode="outlined" compact icon="truck-delivery-outline" loading={busy} disabled={busy}
-                            onPress={() => runTransferAction(item.id, 'ship')}>
-                            Expédier
-                          </Button>
-                        )}
-                        {(item.status === 'shipped' || item.status === 'in_transit') && (
-                          <Button mode="outlined" compact icon="check-circle-outline" loading={busy} disabled={busy}
-                            textColor="#2E7D32" onPress={() => runTransferAction(item.id, 'receive')}>
-                            Recevoir
-                          </Button>
-                        )}
-                        {['pending', 'shipped', 'in_transit'].includes(item.status) && (
-                          <Button mode="text" compact icon="cancel" loading={busy} disabled={busy}
-                            textColor="#C62828" onPress={() => runTransferAction(item.id, 'cancel')}>
-                            Annuler
-                          </Button>
-                        )}
+                        {item.status === 'pending' ? <Button size="sm" variant="secondary" icon="truck-delivery-outline" label="Expédier" loading={busy} onPress={() => void transferAction(item.id, 'ship')} /> : null}
+                        {item.status !== 'pending' ? <Button size="sm" icon="check" label="Réceptionner" loading={busy} onPress={() => void transferAction(item.id, 'receive')} /> : null}
+                        <Button size="sm" variant="ghost" icon="close" label="Annuler" disabled={busy} onPress={() => void transferAction(item.id, 'cancel')} />
                       </View>
-                    </Card.Content>
+                    ) : null}
                   </Card>
                 );
               }}
             />
-          )}
+          ) : null}
 
-          {activeTab === 'inventory' && (
+          {tab === 'inventory' ? (
             <FlatList
+              {...listProps}
               data={inventories}
-              keyExtractor={(item) => item.id.toString()}
-              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
-              contentContainerStyle={styles.list}
-              ListHeaderComponent={
-                <Button mode="contained-tonal" icon="plus" style={styles.newInventoryBtn}
-                  onPress={() => { if (!assertWritable()) return; setInventoryDialog({ visible: true, sessionId: null }); }}>
-                  Nouvelle session d'inventaire
-                </Button>
-              }
-              ListEmptyComponent={
-                sectionLoading ? <ActivityIndicator style={styles.loader} /> : <Text style={styles.empty}>Aucune session d'inventaire</Text>
-              }
+              keyExtractor={(i) => String(i.id)}
+              ListHeaderComponent={<Button label="Nouvel inventaire" icon="clipboard-plus-outline" onPress={() => { if (assertWritable()) setInventory({ visible: true, sessionId: null }); }} style={{ marginBottom: spacing.md }} />}
+              ListEmptyComponent={<EmptyState icon="clipboard-check-outline" title="Aucun inventaire" message="Comptez votre stock réel et corrigez les écarts en quelques minutes." />}
               renderItem={({ item }) => (
-                <Card style={styles.card} onPress={() => { if (!assertWritable()) return; setInventoryDialog({ visible: true, sessionId: item.id }); }}>
-                  <Card.Content>
-                    <View style={styles.row}>
-                      <Text variant="titleSmall">{item.warehouse_name}</Text>
-                      <Chip compact>{INVENTORY_STATUS_LABELS[item.status] || item.status}</Chip>
-                    </View>
-                    <Text variant="bodySmall">{item.counted_count}/{item.items_count} article(s) compté(s)</Text>
-                    <Text variant="bodySmall">{item.created_by} — {new Date(item.created_at).toLocaleString('fr-FR')}</Text>
-                    {item.notes ? <Text variant="bodySmall">Note : {item.notes}</Text> : null}
-                  </Card.Content>
-                </Card>
+                <ListItem
+                  style={styles.card}
+                  icon="clipboard-list-outline"
+                  iconColor={colors.accent}
+                  title={item.warehouse_name}
+                  subtitle={`${item.counted_count}/${item.items_count} article(s) compté(s)${item.notes ? ` · ${item.notes}` : ''}`}
+                  meta={`${formatDate(item.created_at, true)} · ${item.created_by}`}
+                  right={<Badge label={INVENTORY_STATUS_LABELS[item.status] || item.status} tone={item.status === 'validated' ? 'success' : item.status === 'cancelled' ? 'neutral' : 'info'} />}
+                  onPress={() => { if (assertWritable()) setInventory({ visible: true, sessionId: item.id }); }}
+                />
               )}
             />
-          )}
+          ) : null}
 
-          {activeTab === 'alerts' && (
+          {tab === 'alerts' ? (
             <FlatList
+              {...listProps}
               data={alerts}
-              keyExtractor={(_, i) => i.toString()}
-              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
-              contentContainerStyle={styles.list}
-              ListEmptyComponent={
-                sectionLoading ? <ActivityIndicator style={styles.loader} /> : <Text style={styles.empty}>Aucune alerte — tout est en ordre</Text>
-              }
+              keyExtractor={(_, i) => String(i)}
+              ListEmptyComponent={<EmptyState icon="check-decagram-outline" title="Aucune alerte" message="Tout est en ordre dans cet entrepôt." />}
               renderItem={({ item }) => (
-                <Card style={[styles.card, { borderLeftWidth: 4, borderLeftColor: item.severity === 'error' ? '#B71C1C' : item.severity === 'warning' ? '#E65100' : '#0D9488' }]}>
-                  <Card.Content>
-                    <Text variant="bodyMedium">{item.message}</Text>
-                  </Card.Content>
-                </Card>
+                <Notice
+                  tone={item.severity === 'error' ? 'error' : item.severity === 'warning' ? 'warning' : 'info'}
+                  title={item.product_name}
+                  message={item.message}
+                  action={item.severity !== 'info' ? 'Réappro.' : undefined}
+                  onAction={() => openMove('entry', item.product_id)}
+                />
               )}
             />
-          )}
+          ) : null}
         </>
       )}
 
       <StockEntryExitDialog
-        visible={entryExit.visible}
-        mode={entryExit.mode}
+        visible={move.visible}
+        mode={move.mode}
         warehouses={warehouses}
         products={products}
         defaultWarehouse={warehouse}
-        defaultProductId={entryExit.productId}
-        onDismiss={() => setEntryExit((e) => ({ ...e, visible: false }))}
-        onDone={() => {
-          setEntryExit((e) => ({ ...e, visible: false }));
-          if (warehouse) loadAll(warehouse.id);
-          Alert.alert('Succès', entryExit.mode === 'entry' ? 'Stock ajouté.' : 'Stock retiré.');
-        }}
+        defaultProductId={move.productId}
+        onDismiss={() => setMove((m) => ({ ...m, visible: false }))}
+        onDone={(msg) => { setMove((m) => ({ ...m, visible: false })); done(msg); }}
       />
-
       <StockTransferDialog
-        visible={transferVisible}
+        visible={transferOpen}
         warehouses={warehouses}
         products={products}
         defaultFrom={warehouse}
-        onDismiss={() => setTransferVisible(false)}
-        onDone={() => {
-          setTransferVisible(false);
-          if (warehouse) loadAll(warehouse.id);
-          Alert.alert('Succès', 'Transfert créé.');
-        }}
+        onDismiss={() => setTransferOpen(false)}
+        onDone={(msg) => { setTransferOpen(false); setTab('transfers'); done(msg); }}
       />
-
       <InventorySessionDialog
-        visible={inventoryDialog.visible}
+        visible={inventory.visible}
         warehouses={warehouses}
         defaultWarehouse={warehouse}
-        sessionId={inventoryDialog.sessionId}
-        onDismiss={() => setInventoryDialog({ visible: false, sessionId: null })}
-        onDone={() => {
-          setInventoryDialog({ visible: false, sessionId: null });
-          if (warehouse) loadAll(warehouse.id);
-          Alert.alert('Succès', 'Inventaire validé.');
-        }}
+        sessionId={inventory.sessionId}
+        onDismiss={() => { setInventory({ visible: false, sessionId: null }); if (warehouse) void loadSections(warehouse.id); }}
+        onDone={(msg) => { setInventory({ visible: false, sessionId: null }); done(msg); }}
       />
-    </View>
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  loader: { marginTop: 48 },
-  toolbar: { paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: 8, gap: 10 },
-  actions: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-  statsRow: { paddingHorizontal: 0, gap: 8, paddingBottom: 8, alignItems: 'center' },
-  statCard: { minWidth: 118, borderRadius: radius.md },
-  statValue: { fontWeight: '800' },
-  tabsBar: { height: 40, justifyContent: 'center' },
-  tabsScroll: { flexGrow: 0 },
-  tabs: {
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: spacing.md,
-    height: 32,
+  pressed: { opacity: 0.75, transform: [{ scale: 0.97 }] },
+  list: { padding: spacing.md, paddingBottom: spacing.xxl, flexGrow: 1 },
+  actions: { flexDirection: 'row', gap: spacing.sm },
+  action: {
+    flex: 1, alignItems: 'center', gap: 6, paddingVertical: spacing.sm + 4, borderRadius: radius.lg,
+    backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, minHeight: 84, justifyContent: 'center',
   },
-  filterRow: { gap: 6, paddingBottom: 4, alignItems: 'center', height: 32 },
-  search: { marginBottom: 8 },
-  tip: { color: colors.textMuted, fontSize: 12, marginBottom: 8 },
-  actionError: { color: '#C62828', paddingHorizontal: 16, paddingBottom: 4 },
-  list: { paddingHorizontal: spacing.md, paddingBottom: 40 },
-  card: { marginBottom: 10, borderRadius: radius.md },
-  rankCard: { marginBottom: 12, borderRadius: radius.md },
-  row: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8, gap: 8, flexWrap: 'wrap' },
-  rowActions: { flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'center' },
-  flexShrink: { flexShrink: 1, fontWeight: '700' },
-  meta: { color: colors.textMuted, marginTop: 4 },
-  rankTitle: { marginBottom: 8, color: colors.primary, fontWeight: '700' },
-  rankRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
-  empty: { textAlign: 'center', color: '#666', marginTop: 24 },
-  transferStatusText: { color: '#FFF', fontWeight: '600' },
-  transferActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
-  newInventoryBtn: { marginBottom: 12 },
+  actionIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
+  actionText: { fontSize: 12.5, fontWeight: '700', color: colors.text },
+  kpis: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md },
+  kpi: { flexBasis: '46%', flexGrow: 1, minWidth: 140 },
+  row: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.md - 4, padding: spacing.sm + 4,
+    borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
+  },
+  thumb: { width: 52, height: 52, borderRadius: radius.md, backgroundColor: colors.secondarySoft },
+  thumbEmpty: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primarySoft },
+  rowName: { ...type.bodyStrong, color: colors.text },
+  rowMeta: { ...type.small, color: colors.textMuted, marginTop: 1 },
+  rowBadges: { flexDirection: 'row', gap: 6, marginTop: 6, flexWrap: 'wrap' },
+  qtyCol: { alignItems: 'flex-end', gap: 6 },
+  qty: { fontSize: 20, fontWeight: '800', color: colors.text },
+  qtyBtns: { flexDirection: 'row', gap: 6 },
+  miniBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  card: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border },
+  moveQty: { fontSize: 17, fontWeight: '800' },
+  transferHead: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, marginBottom: spacing.xs },
+  transferRoute: { flex: 1, ...type.heading, color: colors.text },
+  transferDate: { ...type.caption, color: colors.textSubtle, marginTop: spacing.sm, fontWeight: '500' },
+  transferActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md },
 });

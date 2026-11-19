@@ -1,6 +1,11 @@
 import { isAxiosError } from 'axios';
+import { stripUpsell } from '../config/billing';
 
-export function getApiErrorMessage(
+export function getApiErrorMessage(err: unknown, fallback = 'Une erreur est survenue.'): string {
+  return stripUpsell(rawApiErrorMessage(err, fallback));
+}
+
+function rawApiErrorMessage(
   err: unknown,
   fallback = 'Une erreur est survenue.',
 ): string {

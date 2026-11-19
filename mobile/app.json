@@ -4,13 +4,29 @@
     "slug": "stokeya",
     "version": "1.0.0",
     "scheme": "stokeya",
-    "orientation": "portrait",
+    "description": "Stock, caisse et boutique en ligne pour les commerçants.",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "primaryColor": "#0D9488",
+    "backgroundColor": "#F4F7F8",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.stokeya.app",
-      "buildNumber": "1.0.0"
+      "buildNumber": "1",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "CFBundleDevelopmentRegion": "fr",
+        "CFBundleAllowMixedLocalizations": true,
+        "UIRequiresFullScreen": false,
+        "NSCameraUsageDescription": "Stokeya utilise la caméra pour scanner les codes-barres et photographier vos produits.",
+        "NSPhotoLibraryUsageDescription": "Stokeya accède à vos photos pour ajouter des images à vos produits et à votre boutique en ligne.",
+        "UIBackgroundModes": [
+          "remote-notification"
+        ]
+      }
     },
     "android": {
       "package": "com.stokeya.app",
@@ -19,34 +35,75 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0B1F3A"
       },
-      "predictiveBackGestureEnabled": false
+      "softwareKeyboardLayoutMode": "resize",
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.VIBRATE",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECEIVE_BOOT_COMPLETED"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "Stokeya — Stock, caisse et boutique",
+      "shortName": "Stokeya",
+      "description": "Gérez votre stock, votre caisse et votre boutique en ligne.",
+      "lang": "fr",
+      "themeColor": "#0B1F3A",
+      "backgroundColor": "#0B1F3A",
+      "display": "standalone",
+      "orientation": "any",
+      "startUrl": "/"
     },
     "plugins": [
       "expo-secure-store",
       [
         "expo-camera",
         {
-          "cameraPermission": "Autoriser Stokeya à utiliser la caméra pour scanner les codes-barres."
+          "cameraPermission": "Stokeya utilise la caméra pour scanner les codes-barres et photographier vos produits.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Autoriser Stokeya à accéder à vos photos pour ajouter une image de produit."
+          "photosPermission": "Stokeya accède à vos photos pour ajouter des images à vos produits et à votre boutique en ligne.",
+          "cameraPermission": "Stokeya utilise la caméra pour photographier vos produits.",
+          "microphonePermission": false
         }
       ],
       [
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
+          "imageWidth": 180,
           "resizeMode": "contain",
           "backgroundColor": "#0B1F3A"
         }
       ],
-      "expo-sharing"
+      "expo-sharing",
+      "expo-font",
+      "expo-status-bar",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#0D9488",
+          "defaultChannel": "orders"
+        }
+      ]
     ],
     "extra": {
       "eas": {

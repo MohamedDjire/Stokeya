@@ -1,157 +1,178 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
-import { Appbar, Button, Card, Chip, Searchbar, SegmentedButtons, Text, TextInput } from 'react-native-paper';
-import AppHeader from '../components/AppHeader';
-import { useNavigation } from '@react-navigation/native';
-import {
-  createCategory,
-  createTag,
-  fetchCategories,
-  fetchTags,
-  type Category,
-  type Tag,
-} from '../api/categories';
-import { colors, spacing } from '../theme/colors';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import Page, { PageHeader } from '../components/ui/Page';
+import { Button, EmptyState, Fab, ListItem, LoadingView, Notice, SearchField, Segmented } from '../components/ui/kit';
+import { Field } from '../components/ui/forms';
+import PickerField from '../components/ui/PickerField';
+import Sheet from '../components/ui/Sheet';
+import { createCategory, createTag, fetchCategories, fetchTags, type Category, type Tag } from '../api/categories';
+import { getApiErrorMessage } from '../api/errors';
+import { colors, radius, spacing, type } from '../theme/colors';
+import { success as hapticSuccess, tap } from '../utils/haptics';
+import { assertWritable } from '../subscription/lock';
 
 type Tab = 'categories' | 'tags';
+const TAG_COLORS = ['#0D9488', '#1565C0', '#7C3AED', '#DB2777', '#DC2626', '#EA580C', '#CA8A04', '#16A34A', '#0B1F3A'];
 
 export default function CategoriesScreen() {
-  const navigation = useNavigation();
   const [tab, setTab] = useState<Tab>('categories');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-  const [saving, setSaving] = useState(false);
-
+  const [refreshing, setRefreshing] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
-  const [categoryName, setCategoryName] = useState('');
-  const [tagName, setTagName] = useState('');
-  const [tagColor, setTagColor] = useState('#0D9488');
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [parent, setParent] = useState<number | null>(null);
+  const [color, setColor] = useState(TAG_COLORS[0]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async (q?: string) => {
-    const [c, t] = await Promise.all([fetchCategories(q), fetchTags(q)]);
-    setCategories(c);
-    setTags(t);
+    try {
+      const [c, t] = await Promise.all([fetchCategories(q), fetchTags(q)]);
+      setCategories(c);
+      setTags(t);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, []);
 
   useEffect(() => {
-    load().finally(() => setLoading(false));
-  }, [load]);
+    const t = setTimeout(() => { void load(search.trim() || undefined); }, search ? 280 : 0);
+    return () => clearTimeout(t);
+  }, [search, load]);
 
-  const handleSearch = async (v: string) => {
-    setSearch(v);
-    await load(v.trim() || undefined);
+  const start = () => {
+    if (!assertWritable()) return;
+    setName('');
+    setParent(null);
+    setError(null);
+    setOpen(true);
   };
 
-  const handleCreate = async () => {
+  const save = async () => {
+    if (!name.trim()) return setError('Le nom est obligatoire.');
     setSaving(true);
+    setError(null);
     try {
-      if (tab === 'categories') {
-        if (!categoryName.trim()) return;
-        await createCategory({ name: categoryName.trim() });
-        setCategoryName('');
-      } else {
-        if (!tagName.trim()) return;
-        await createTag({ name: tagName.trim(), color: tagColor });
-        setTagName('');
-      }
-      setShowForm(false);
+      if (tab === 'categories') await createCategory({ name: name.trim(), parent });
+      else await createTag({ name: name.trim(), color });
+      hapticSuccess();
+      setOpen(false);
       await load(search.trim() || undefined);
-    } catch {
-      Alert.alert('Erreur', 'Enregistrement impossible.');
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Enregistrement impossible.'));
     } finally {
       setSaving(false);
     }
   };
 
-  const count = tab === 'categories' ? categories.length : tags.length;
+  const isCat = tab === 'categories';
 
   return (
-    <View style={styles.container}>
-      <AppHeader>
-        <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <Appbar.Content title="Catégories & Tags" subtitle={`${count} élément(s)`} />
-        <Appbar.Action icon="plus" onPress={() => setShowForm(!showForm)} />
-      </AppHeader>
-
-      <SegmentedButtons
-        value={tab}
-        onValueChange={(v) => setTab(v as Tab)}
-        style={styles.segment}
-        buttons={[
-          { value: 'categories', label: 'Catégories' },
-          { value: 'tags', label: 'Tags' },
-        ]}
-      />
-
-      {showForm && (
-        <View style={styles.form}>
-          {tab === 'categories' ? (
-            <TextInput label="Nom de catégorie" mode="outlined" value={categoryName} onChangeText={setCategoryName} style={styles.input} />
-          ) : (
-            <>
-              <TextInput label="Nom du tag" mode="outlined" value={tagName} onChangeText={setTagName} style={styles.input} />
-              <TextInput label="Couleur (#hex)" mode="outlined" value={tagColor} onChangeText={setTagColor} style={styles.input} />
-            </>
-          )}
-          <Button mode="contained" onPress={handleCreate} loading={saving}>Enregistrer</Button>
-        </View>
+    <Page
+      scroll={false}
+      header={(
+        <PageHeader title="Catégories & tags" subtitle="Organisez votre catalogue">
+          <Segmented
+            value={tab}
+            onChange={setTab}
+            options={[{ value: 'categories', label: `Catégories (${categories.length})` }, { value: 'tags', label: `Tags (${tags.length})` }]}
+            style={{ marginBottom: spacing.sm }}
+          />
+          <SearchField value={search} onChangeText={setSearch} />
+        </PageHeader>
       )}
-
-      <Searchbar placeholder="Rechercher..." value={search} onChangeText={handleSearch} style={styles.search} />
-
-      {tab === 'categories' ? (
+    >
+      {loading ? <LoadingView /> : isCat ? (
         <FlatList
           data={categories}
-          keyExtractor={(item) => item.id.toString()}
-          refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(search.trim() || undefined)} />}
+          keyExtractor={(i) => String(i.id)}
           contentContainerStyle={styles.list}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(search.trim() || undefined); }} tintColor={colors.primary} />}
+          ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
+          ListEmptyComponent={<EmptyState icon="shape-outline" title="Aucune catégorie" message="Ex. Vêtements, Chaussures, Boissons…" action="Créer une catégorie" onAction={start} />}
           renderItem={({ item }) => (
-            <Card style={styles.card}>
-              <Card.Content>
-                <Text variant="titleMedium">{item.name}</Text>
-                <Text variant="bodySmall" style={styles.meta}>
-                  {item.parent_name ? `Parent : ${item.parent_name}` : 'Racine'}
-                </Text>
-              </Card.Content>
-            </Card>
+            <ListItem
+              icon={item.parent ? 'subdirectory-arrow-right' : 'folder-outline'}
+              iconColor="#5D4037"
+              title={item.name}
+              subtitle={item.parent_name ? `Dans « ${item.parent_name} »` : 'Catégorie principale'}
+              style={styles.item}
+            />
           )}
-          ListEmptyComponent={<Text style={styles.empty}>Aucune catégorie</Text>}
         />
       ) : (
         <FlatList
           data={tags}
-          keyExtractor={(item) => item.id.toString()}
-          refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(search.trim() || undefined)} />}
-          contentContainerStyle={styles.list}
+          keyExtractor={(i) => String(i.id)}
+          contentContainerStyle={[styles.list, styles.tagWrap]}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(search.trim() || undefined); }} tintColor={colors.primary} />}
+          ListEmptyComponent={<EmptyState icon="tag-outline" title="Aucun tag" message="Ex. Nouveauté, Promo, Bio…" action="Créer un tag" onAction={start} />}
           renderItem={({ item }) => (
-            <Card style={styles.card}>
-              <Card.Content style={styles.tagRow}>
-                <Chip style={{ backgroundColor: item.color || colors.primary }} textStyle={styles.chipText}>
-                  {item.name}
-                </Chip>
-              </Card.Content>
-            </Card>
+            <View style={[styles.tag, { backgroundColor: `${item.color || colors.primary}1F`, borderColor: `${item.color || colors.primary}55` }]}>
+              <View style={[styles.tagDot, { backgroundColor: item.color || colors.primary }]} />
+              <Text style={[styles.tagText, { color: item.color || colors.primary }]}>{item.name}</Text>
+            </View>
           )}
-          ListEmptyComponent={<Text style={styles.empty}>Aucun tag</Text>}
         />
       )}
-    </View>
+      <Fab label={isCat ? 'Catégorie' : 'Tag'} onPress={start} />
+
+      <Sheet
+        visible={open}
+        title={isCat ? 'Nouvelle catégorie' : 'Nouveau tag'}
+        onClose={() => setOpen(false)}
+        footer={<Button label="Créer" icon="check" onPress={() => void save()} loading={saving} style={{ flex: 1 }} />}
+      >
+        {error ? <View style={{ marginBottom: spacing.md }}><Notice tone="error" message={error} /></View> : null}
+        <Field label="Nom" required value={name} onChangeText={setName} autoFocus autoCapitalize="sentences" />
+        {isCat ? (
+          <PickerField
+            label="Catégorie parente"
+            icon="folder-outline"
+            allowClear
+            placeholder="Aucune (catégorie principale)"
+            value={parent}
+            onChange={(v) => setParent(v as number | null)}
+            options={categories.filter((c) => !c.parent).map((c) => ({ value: c.id, label: c.name }))}
+          />
+        ) : (
+          <>
+            <Text style={styles.label}>Couleur</Text>
+            <View style={styles.colors}>
+              {TAG_COLORS.map((c) => (
+                <Pressable
+                  key={c}
+                  onPress={() => { tap(); setColor(c); }}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: color === c }}
+                  accessibilityLabel={`Couleur ${c}`}
+                  style={[styles.swatch, { backgroundColor: c }, color === c && styles.swatchOn]}
+                >
+                  {color === c ? <MaterialCommunityIcons name="check" size={18} color="#fff" /> : null}
+                </Pressable>
+              ))}
+            </View>
+          </>
+        )}
+      </Sheet>
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  header: { backgroundColor: colors.surface },
-  segment: { margin: spacing.md, marginBottom: 0 },
-  form: { padding: spacing.md, backgroundColor: colors.surface },
-  input: { marginBottom: spacing.sm },
-  search: { margin: spacing.md },
-  list: { padding: spacing.md, paddingTop: 0 },
-  card: { marginBottom: spacing.sm },
-  meta: { color: colors.textMuted, marginTop: 4 },
-  tagRow: { flexDirection: 'row' },
-  chipText: { color: '#FFF' },
-  empty: { textAlign: 'center', color: colors.textMuted, marginTop: 32 },
+  list: { padding: spacing.md, paddingBottom: 110, flexGrow: 1 },
+  item: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border },
+  tagWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignContent: 'flex-start' },
+  tag: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1 },
+  tagDot: { width: 10, height: 10, borderRadius: 5 },
+  tagText: { fontSize: 14, fontWeight: '800' },
+  label: { ...type.caption, color: colors.textMuted, marginBottom: spacing.sm },
+  colors: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  swatch: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
+  swatchOn: { borderWidth: 3, borderColor: '#fff', transform: [{ scale: 1.08 }] },
 });

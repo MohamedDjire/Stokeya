@@ -3,6 +3,7 @@
  * Aucun service externe : tout tourne dans le navigateur / l'app.
  * Fichier partagé : une copie identique vit dans mobile/src/assistant/knowledge.ts.
  */
+import { SUB_TEXTS } from './subscriptionTexts';
 
 export interface AssistantAction {
   label: string;
@@ -359,27 +360,18 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
   {
     id: 'plans',
     topic: 'Abonnement',
-    question: 'Quels sont les packs et leurs prix ?',
+    question: SUB_TEXTS.plansQuestion,
     keywords: ['prix', 'tarif', 'tarifs', 'pack', 'packs', 'offre', 'abonnement', 'combien coute', 'starter', 'business', 'enterprise', 'entreprise', 'essai', 'gratuit', 'formule'],
-    answer:
-      '• **Essai gratuit** : pour découvrir (50 produits).\n' +
-      '• **Starter — 3 000 F/mois** (30 000 F/an) : 1 utilisateur, 1 boutique, 1 000 produits.\n' +
-      '• **Business — 5 000 F/mois** (50 000 F/an) : 5 utilisateurs, 5 points de vente, 3 entrepôts, 10 000 produits, boutique en ligne, crédit client.\n' +
-      '• **Enterprise — 10 000 F/mois** (100 000 F/an) : tout illimité et toutes les fonctionnalités.\n' +
-      'L’abonnement annuel revient à 2 mois offerts.',
-    actions: [{ label: 'Voir les packs', path: '/subscription', screen: 'Subscription' }],
+    answer: SUB_TEXTS.plansAnswer,
+    actions: [{ label: SUB_TEXTS.plansAction, path: '/subscription', screen: 'Subscription' }],
     related: ['renew', 'product-limit'],
   },
   {
     id: 'renew',
     topic: 'Abonnement',
-    question: 'Comment payer ou renouveler mon abonnement ?',
+    question: SUB_TEXTS.renewQuestion,
     keywords: ['payer', 'paiement', 'renouveler', 'renouvellement', 'expire', 'expiration', 'abonnement expire', 'bloque', 'mobile money', 'wave', 'orange money', 'carte bancaire', 'changer de pack', 'upgrade'],
-    answer:
-      '1. Ouvrez **Abonnement**.\n' +
-      '2. Choisissez le pack et la durée (mois ou année).\n' +
-      '3. Payez par mobile money ou carte : l’abonnement est activé dès la confirmation du paiement.\n' +
-      'Si votre abonnement a expiré, vos données sont conservées : renouvelez pour retrouver l’accès complet. En cas de souci de paiement, contactez le support avec la référence de la transaction.',
+    answer: SUB_TEXTS.renewAnswer,
     actions: [{ label: 'Mon abonnement', path: '/subscription', screen: 'Subscription' }, ...contactActions.slice(0, 1)],
     related: ['plans'],
   },
@@ -390,7 +382,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     keywords: ['ne peux plus ajouter', 'peux plus ajouter', 'limite', 'plafond', 'maximum', 'ne peux plus', 'impossible ajouter', 'bloque ajout', 'trop de produits', 'quota'],
     answer:
       'Chaque pack a un nombre maximum de produits : 50 (essai), 1 000 (Starter), 10 000 (Business), illimité (Enterprise).\n' +
-      'Si vous atteignez la limite ou si l’abonnement a expiré, l’ajout est bloqué. Passez à un pack supérieur ou renouvelez depuis **Abonnement**.',
+      SUB_TEXTS.limitTail,
     actions: [{ label: 'Mon abonnement', path: '/subscription', screen: 'Subscription' }],
     related: ['plans', 'renew'],
   },

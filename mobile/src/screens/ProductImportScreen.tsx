@@ -1,152 +1,143 @@
 import { useState } from 'react';
-import { Alert, Linking, ScrollView, StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, Text, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, Button, Card, Divider, List, Text } from 'react-native-paper';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import Page, { PageHeader } from '../components/ui/Page';
+import { Button, Card, ListItem, Notice, SectionHeader, StatTile } from '../components/ui/kit';
 import { IMPORT_TEMPLATE_URL, importProducts, type ImportResult, type PickedFile } from '../api/products';
+import { getApiErrorMessage } from '../api/errors';
+import { cacheInvalidate } from '../api/cache';
 import type { AppStackParamList } from '../navigation/types';
-import { colors, spacing } from '../theme/colors';
+import { colors, radius, spacing, type } from '../theme/colors';
+import { formatNumber } from '../utils/format';
+import { success as hapticSuccess } from '../utils/haptics';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'ProductImport'>;
+
+const STEPS = [
+  { icon: 'download' as const, title: 'Téléchargez le modèle', text: 'Ou utilisez votre propre fichier Excel / CSV.' },
+  { icon: 'table-edit' as const, title: 'Remplissez une ligne par produit', text: 'Nom et prix de vente suffisent.' },
+  { icon: 'upload' as const, title: 'Importez le fichier', text: 'Les catégories et marques sont créées automatiquement.' },
+];
 
 export default function ProductImportScreen({ navigation }: Props) {
   const [file, setFile] = useState<PickedFile | null>(null);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const pickFile = async () => {
+  const pick = async () => {
     const res = await DocumentPicker.getDocumentAsync({
       type: [
-        'text/csv',
-        'text/comma-separated-values',
-        'application/vnd.ms-excel',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'application/pdf',
-        'text/plain',
+        'text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/pdf', 'text/plain',
       ],
       copyToCacheDirectory: true,
     });
     if (res.canceled || !res.assets?.length) return;
-    const asset = res.assets[0];
-    setFile({ uri: asset.uri, name: asset.name, mimeType: asset.mimeType });
+    const a = res.assets[0];
+    setFile({ uri: a.uri, name: a.name, mimeType: a.mimeType, file: (a as unknown as { file?: Blob }).file });
     setResult(null);
+    setError(null);
   };
 
-  const runImport = async () => {
+  const run = async () => {
     if (!file) return;
     setImporting(true);
-    setResult(null);
+    setError(null);
     try {
       const res = await importProducts(file);
+      cacheInvalidate('products:');
+      hapticSuccess();
       setResult(res);
-    } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { detail?: string } } }).response?.data?.detail;
-      Alert.alert('Import impossible', detail || 'Vérifiez le format du fichier.');
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Import impossible. Vérifiez le format du fichier.'));
     } finally {
       setImporting(false);
     }
   };
 
   return (
-    <View style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Card style={styles.card}>
-          <Card.Content>
-            <Text variant="titleMedium" style={styles.title}>Importer une liste de produits</Text>
-            <Text variant="bodySmall" style={styles.help}>
-              Formats acceptés : CSV, Excel (.xlsx) ou PDF avec un tableau.
-              La première ligne doit contenir les en-têtes de colonnes.
-            </Text>
-            <Text variant="bodySmall" style={styles.help}>
-              Colonnes reconnues : nom (obligatoire), prix_vente (obligatoire),
-              prix_achat, sku, description, categorie, marque, unite, tva,
-              stock_min, code_barres, stock.
-            </Text>
-            <Button
-              mode="text"
-              icon="download"
-              onPress={() => Linking.openURL(IMPORT_TEMPLATE_URL)}
-              style={styles.templateBtn}
-            >
-              Télécharger le modèle CSV
-            </Button>
-          </Card.Content>
-        </Card>
-
-        <Button mode="outlined" icon="file-upload" onPress={pickFile} style={styles.action}>
-          {file ? 'Changer de fichier' : 'Choisir un fichier'}
-        </Button>
-
-        {file && (
-          <Card style={styles.card}>
-            <Card.Content>
-              <Text variant="bodyMedium" numberOfLines={1}>{file.name}</Text>
-              <Text variant="bodySmall" style={styles.muted}>{file.mimeType || 'Type inconnu'}</Text>
-            </Card.Content>
+    <Page
+      header={<PageHeader title="Importer des produits" subtitle="Excel, CSV ou PDF" />}
+      footer={!result ? (
+        <Button label={importing ? 'Import en cours…' : 'Lancer l’import'} icon="database-import" onPress={() => void run()} loading={importing} disabled={!file} style={{ flex: 1 }} />
+      ) : (
+        <Button label="Voir mes produits" icon="package-variant" onPress={() => navigation.goBack()} style={{ flex: 1 }} />
+      )}
+    >
+      {!result ? (
+        <>
+          <Card>
+            {STEPS.map((s, i) => (
+              <View key={s.title} style={[styles.step, i > 0 && styles.stepBorder]}>
+                <View style={styles.stepNum}><Text style={styles.stepNumText}>{i + 1}</Text></View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.stepTitle}>{s.title}</Text>
+                  <Text style={styles.stepText}>{s.text}</Text>
+                </View>
+                <MaterialCommunityIcons name={s.icon} size={22} color={colors.primary} />
+              </View>
+            ))}
+            <Button label="Télécharger le modèle" icon="file-download-outline" variant="secondary" onPress={() => void Linking.openURL(IMPORT_TEMPLATE_URL)} style={{ marginTop: spacing.md }} />
           </Card>
-        )}
 
-        <Button
-          mode="contained"
-          icon="database-import"
-          onPress={runImport}
-          disabled={!file || importing}
-          loading={importing}
-          style={styles.action}
-        >
-          Lancer l'import
-        </Button>
-
-        {importing && (
-          <ActivityIndicator style={{ marginTop: spacing.md }} color={colors.primary} />
-        )}
-
-        {result && (
-          <Card style={[styles.card, styles.resultCard]}>
-            <Card.Content>
-              <Text variant="titleMedium" style={styles.success}>
-                {result.created} produit(s) importé(s)
-              </Text>
-              <Text variant="bodyMedium">Lignes traitées : {result.total_rows}</Text>
-              <Text variant="bodyMedium">Ignorées : {result.skipped}</Text>
-              {result.errors.length > 0 && (
-                <>
-                  <Divider style={styles.divider} />
-                  <Text variant="titleSmall" style={styles.errorTitle}>Détails</Text>
-                  {result.errors.map((e, i) => (
-                    <List.Item
-                      key={i}
-                      title={e}
-                      titleNumberOfLines={3}
-                      left={(p) => <List.Icon {...p} icon="alert-circle-outline" color={colors.warning} />}
-                      titleStyle={styles.errorItem}
-                    />
-                  ))}
-                </>
-              )}
-              <Button mode="contained-tonal" onPress={() => navigation.goBack()} style={styles.action}>
-                Voir les produits
-              </Button>
-            </Card.Content>
+          <SectionHeader title="Votre fichier" />
+          <Card onPress={() => void pick()} accessibilityLabel={file ? `Fichier ${file.name}. Changer` : 'Choisir un fichier'} style={[styles.drop, file && styles.dropOn]}>
+            <MaterialCommunityIcons name={file ? 'file-check-outline' : 'file-upload-outline'} size={40} color={colors.primary} />
+            <Text style={styles.dropTitle} numberOfLines={1}>{file ? file.name : 'Choisir un fichier'}</Text>
+            <Text style={styles.dropText}>{file ? 'Touchez pour changer' : 'CSV, Excel (.xlsx) ou PDF avec un tableau'}</Text>
           </Card>
-        )}
-      </ScrollView>
-    </View>
+          {error ? <View style={{ marginTop: spacing.md }}><Notice tone="error" message={error} /></View> : null}
+
+          <SectionHeader title="Colonnes reconnues" />
+          <Text style={styles.cols}>
+            <Text style={styles.colsStrong}>nom</Text> et <Text style={styles.colsStrong}>prix_vente</Text> (obligatoires), prix_achat, sku, description, categorie, marque, unite, tva, stock_min, code_barres, stock, prix_gros.
+          </Text>
+        </>
+      ) : (
+        <>
+          <View style={styles.success}>
+            <MaterialCommunityIcons name="check-decagram" size={48} color={colors.success} />
+            <Text style={styles.successTitle}>{formatNumber(result.created)} produit(s) importé(s)</Text>
+            <Text style={styles.stepText}>{formatNumber(result.total_rows)} ligne(s) lue(s)</Text>
+          </View>
+          <View style={styles.kpis}>
+            <StatTile label="Créés" value={formatNumber(result.created)} icon="plus-circle-outline" color={colors.success} style={styles.kpi} />
+            <StatTile label="Ignorés" value={formatNumber(result.skipped)} icon="skip-next-circle-outline" color={colors.warning} style={styles.kpi} />
+          </View>
+          {result.errors.length ? (
+            <>
+              <SectionHeader title={`À vérifier (${result.errors.length})`} />
+              <View style={styles.group}>
+                {result.errors.slice(0, 50).map((e, i) => <ListItem key={i} icon="alert-circle-outline" iconColor={colors.warning} title={e} />)}
+              </View>
+            </>
+          ) : null}
+          <Button label="Importer un autre fichier" variant="ghost" icon="refresh" onPress={() => { setResult(null); setFile(null); }} style={{ marginTop: spacing.md }} />
+        </>
+      )}
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.md },
-  card: { marginBottom: spacing.md },
-  resultCard: { backgroundColor: '#F1F8E9' },
-  title: { fontWeight: '700', marginBottom: spacing.sm },
-  help: { color: colors.textMuted, marginBottom: spacing.sm },
-  templateBtn: { alignSelf: 'flex-start', marginTop: spacing.xs },
-  action: { marginBottom: spacing.md },
-  muted: { color: colors.textMuted, marginTop: 2 },
-  success: { color: colors.success, fontWeight: '700', marginBottom: spacing.sm },
-  divider: { marginVertical: spacing.sm },
-  errorTitle: { marginBottom: spacing.xs },
-  errorItem: { fontSize: 12, color: colors.text },
+  step: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm + 2 },
+  stepBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  stepNum: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  stepNumText: { color: '#fff', fontWeight: '800' },
+  stepTitle: { ...type.bodyStrong, color: colors.text },
+  stepText: { ...type.small, color: colors.textMuted },
+  drop: { alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.xl, borderStyle: 'dashed', borderWidth: 2, borderColor: `${colors.primary}55` },
+  dropOn: { backgroundColor: colors.primarySoft, borderStyle: 'solid' },
+  dropTitle: { ...type.heading, color: colors.text, marginTop: spacing.sm, maxWidth: '90%' },
+  dropText: { ...type.small, color: colors.textMuted },
+  cols: { ...type.small, color: colors.textMuted, lineHeight: 20 },
+  colsStrong: { fontWeight: '800', color: colors.text },
+  success: { alignItems: 'center', padding: spacing.lg, gap: spacing.xs },
+  successTitle: { ...type.title, color: colors.text, textAlign: 'center' },
+  kpis: { flexDirection: 'row', gap: spacing.sm },
+  kpi: { flex: 1 },
+  group: { borderRadius: radius.lg, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
 });

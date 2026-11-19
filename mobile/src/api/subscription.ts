@@ -56,14 +56,6 @@ export async function fetchSubscription(): Promise<Subscription> {
   return data;
 }
 
-export async function changePlan(planCode: string, billingCycle: 'monthly' | 'annual') {
-  const { data } = await api.post('/company/subscription/change/', {
-    plan_code: planCode,
-    billing_cycle: billingCycle,
-  });
-  return data as Subscription;
-}
-
 export function hasPlanFeature(subscription: Subscription | null, feature: string): boolean {
   if (!subscription) return false;
   return subscription.features.includes('all') || subscription.features.includes(feature);

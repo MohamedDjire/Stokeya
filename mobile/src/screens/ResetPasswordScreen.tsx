@@ -1,10 +1,14 @@
 import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet } from 'react-native';
-import { Button, Text, TextInput } from 'react-native-paper';
-import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { View } from 'react-native';
+import { TextInput } from 'react-native-paper';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import AuthLayout from '../components/AuthLayout';
+import { Button, Notice } from '../components/ui/kit';
+import { Field } from '../components/ui/forms';
 import { confirmPasswordReset } from '../api/auth';
 import { getApiErrorMessage } from '../api/errors';
-import { colors, spacing } from '../theme/colors';
+import { spacing } from '../theme/colors';
+import { Alert } from '../utils/alert';
 import type { AuthStackParamList } from '../navigation/types';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ResetPassword'>;
@@ -13,50 +17,44 @@ export default function ResetPasswordScreen({ navigation, route }: Props) {
   const { uid, token } = route.params;
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [show, setShow] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
-  const handleSubmit = async () => {
-    if (password.length < 8) {
-      Alert.alert('Erreur', 'Minimum 8 caractères.');
-      return;
-    }
+  const tooShort = password.length > 0 && password.length < 8;
+  const mismatch = confirm.length > 0 && confirm !== password;
+  const valid = password.length >= 8 && confirm === password;
+
+  const submit = async () => {
+    if (!valid) return;
     setLoading(true);
+    setError('');
     try {
-      await confirmPasswordReset({
-        uid, token,
-        new_password: password,
-        new_password_confirm: confirm,
-      });
-      Alert.alert('Succès', 'Mot de passe réinitialisé.', [
-        { text: 'OK', onPress: () => navigation.navigate('Login') },
+      await confirmPasswordReset({ uid, token, new_password: password, new_password_confirm: confirm });
+      Alert.alert('Mot de passe modifié', 'Vous pouvez maintenant vous connecter.', [
+        { text: 'Se connecter', onPress: () => navigation.navigate('Login') },
       ]);
     } catch (err) {
-      Alert.alert('Erreur', getApiErrorMessage(err));
+      setError(getApiErrorMessage(err));
     } finally {
       setLoading(false);
     }
   };
 
+  const eye = (
+    <TextInput.Icon
+      icon={show ? 'eye-off-outline' : 'eye-outline'}
+      onPress={() => setShow((v) => !v)}
+      accessibilityLabel={show ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+    />
+  );
+
   return (
-    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text variant="headlineSmall" style={styles.title}>Nouveau mot de passe</Text>
-        <TextInput label="Mot de passe" secureTextEntry mode="outlined" style={styles.input}
-          value={password} onChangeText={setPassword} />
-        <TextInput label="Confirmer" secureTextEntry mode="outlined" style={styles.input}
-          value={confirm} onChangeText={setConfirm} />
-        <Button mode="contained" onPress={handleSubmit} loading={loading}
-          disabled={!password || !confirm || loading}>
-          Réinitialiser
-        </Button>
-      </ScrollView>
-    </KeyboardAvoidingView>
+    <AuthLayout title="Nouveau mot de passe" subtitle="8 caractères minimum, avec chiffres et lettres de préférence." onBack={() => navigation.goBack()}>
+      {error ? <View style={{ marginBottom: spacing.md }}><Notice tone="error" message={error} /></View> : null}
+      <Field label="Nouveau mot de passe" value={password} onChangeText={setPassword} secureTextEntry={!show} textContentType="newPassword" error={tooShort ? '8 caractères minimum.' : null} right={eye} />
+      <Field label="Confirmer" value={confirm} onChangeText={setConfirm} secureTextEntry={!show} textContentType="newPassword" error={mismatch ? 'Les mots de passe ne correspondent pas.' : null} onSubmitEditing={() => void submit()} />
+      <Button label="Enregistrer" icon="check" size="lg" onPress={() => void submit()} loading={loading} disabled={!valid} />
+    </AuthLayout>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.lg },
-  title: { fontWeight: '700', color: colors.primary, marginBottom: spacing.lg },
-  input: { marginBottom: spacing.sm },
-});

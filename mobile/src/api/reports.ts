@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { api, getAccessToken } from './client';
@@ -95,7 +96,24 @@ export async function exportAnalyticsExcel(query: AnalyticsQuery) {
     Object.entries(buildParams(query)).map(([k, v]) => [k, String(v)]),
   ).toString();
   const url = `${API_BASE_URL}/reports/analytics/export/?${params}`;
-  const fileUri = `${FileSystem.cacheDirectory}stokeya_rapport_${query.period || 'month'}.xlsx`;
+  const filename = `stokeya_rapport_${query.period || 'month'}.xlsx`;
+
+  // Web / Windows : téléchargement direct par le navigateur.
+  if (Platform.OS === 'web') {
+    const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : undefined });
+    if (!res.ok) throw new Error('Export impossible.');
+    const blobUrl = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+    return blobUrl;
+  }
+
+  const fileUri = `${FileSystem.cacheDirectory}${filename}`;
 
   const result = await FileSystem.downloadAsync(url, fileUri, {
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,

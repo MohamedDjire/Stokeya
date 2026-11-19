@@ -3,6 +3,7 @@ import * as authApi from '../api/auth';
 import { cacheUser, hasPersistedSession, readCachedUser } from '../api/client';
 import { getApiErrorMessage } from '../api/errors';
 import type { User } from '../api/auth';
+import { unregisterOrderPush } from '../orders/push';
 
 interface AuthState {
   user: User | null;
@@ -48,6 +49,8 @@ export const login = createAsyncThunk(
 );
 
 export const logout = createAsyncThunk('auth/logout', async () => {
+  // Désinscrire ce téléphone des alertes de commandes tant que la session est encore valide.
+  await unregisterOrderPush();
   await authApi.logout();
 });
 

@@ -1,17 +1,15 @@
-import { Alert } from 'react-native';
+import { Alert } from '../utils/alert';
 import { fetchSubscription } from '../api/subscription';
+import { BILLING_TEXT } from '../config/billing';
 
 const WRITE_METHODS = new Set(['post', 'put', 'patch', 'delete']);
 const ALLOWED_WRITE_FRAGMENTS = [
-  '/company/subscription/change/',
-  '/company/subscription/settings/',
-  '/payments/wave/subscription/',
+  '/company/subscription/',
   '/auth/',
   '/notifications/',
 ];
 
-export const SUBSCRIPTION_EXPIRED_MESSAGE =
-  'Votre abonnement a expiré. Vous pouvez consulter vos données, mais vous ne pouvez plus encaisser, vendre, ajouter, retirer ni transférer. Renouvelez votre abonnement pour continuer — vos données sont conservées.';
+export const SUBSCRIPTION_EXPIRED_MESSAGE = BILLING_TEXT.expired;
 
 let writeLocked = false;
 let renewHandler: (() => void) | null = null;
@@ -31,7 +29,7 @@ export function setRenewHandler(handler: (() => void) | null) {
 export function notifySubscriptionExpired() {
   Alert.alert('Abonnement expiré', SUBSCRIPTION_EXPIRED_MESSAGE, [
     { text: 'Fermer', style: 'cancel' },
-    ...(renewHandler ? [{ text: 'Renouveler', onPress: renewHandler }] : []),
+    ...(renewHandler ? [{ text: BILLING_TEXT.expiredButton, onPress: renewHandler }] : []),
   ]);
 }
 

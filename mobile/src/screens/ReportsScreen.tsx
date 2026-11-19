@@ -1,21 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Dimensions, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import {
-  ActivityIndicator,
-  Appbar,
-  Button,
-  Card,
-  Chip,
-  Divider,
-  Menu,
-  SegmentedButtons,
-  Text,
-} from 'react-native-paper';
-import AppHeader from '../components/AppHeader';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { BarChart, LineChart, PieChart } from 'react-native-chart-kit';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
+import Page, { PageHeader } from '../components/ui/Page';
+import PickerField from '../components/ui/PickerField';
+import Sheet from '../components/ui/Sheet';
+import { Card, ListItem, LoadingView, Notice, SectionHeader, Segmented, StatTile } from '../components/ui/kit';
 import {
   exportAnalyticsExcel,
   fetchAnalytics,
@@ -23,21 +15,25 @@ import {
   type Analytics,
   type AnalyticsFilters,
 } from '../api/reports';
-import { colors, radius, spacing } from '../theme/colors';
+import { colors, radius, spacing, type } from '../theme/colors';
+import { Alert } from '../utils/alert';
+import { formatMoney, formatMoneyCompact, formatNumber } from '../utils/format';
+import { useResponsive } from '../hooks/useResponsive';
 
-const SCREEN_W = Dimensions.get('window').width;
-const CHART_W = SCREEN_W - spacing.md * 2 - spacing.md * 2;
+const PIE_COLORS = ['#0D9488', '#1D4ED8', '#F59E0B', '#7C3AED', '#16A34A', '#DC2626'];
 
-const PIE_COLORS = ['#0D9488', '#00897B', '#FF6F00', '#8E24AA', '#43A047', '#E53935'];
-
-const baseChartConfig = {
+const chartConfig = {
   backgroundGradientFrom: colors.surface,
   backgroundGradientTo: colors.surface,
   decimalPlaces: 0,
-  color: (o = 1) => `rgba(21, 101, 192, ${o})`,
+  color: (o = 1) => `rgba(13, 148, 136, ${o})`,
   labelColor: () => colors.textMuted,
-  propsForDots: { r: '3', strokeWidth: '2', stroke: colors.primary },
-  propsForBackgroundLines: { stroke: colors.border },
+  propsForDots: { r: '0' },
+  propsForBackgroundLines: { stroke: colors.border, strokeDasharray: '4' },
+  fillShadowGradientFrom: colors.primary,
+  fillShadowGradientFromOpacity: 0.2,
+  fillShadowGradientTo: colors.primary,
+  fillShadowGradientToOpacity: 0,
 };
 
 function compact(n: number) {
@@ -52,310 +48,212 @@ function thinLabels(labels: string[], keep = 6) {
   return labels.map((l, i) => (i % step === 0 ? l : ''));
 }
 
-const fmt = (v: number) => `${Number(v).toLocaleString('fr-FR')} XOF`;
+type Period = 'week' | 'month' | 'year';
 
 export default function ReportsScreen() {
-  const navigation = useNavigation();
-  const [period, setPeriod] = useState<'week' | 'month' | 'year'>('month');
+  const { contentWidth } = useResponsive();
+  const chartWidth = contentWidth - spacing.md * 4;
+  const [period, setPeriod] = useState<Period>('month');
   const [data, setData] = useState<Analytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-
+  const [failed, setFailed] = useState(false);
   const [filters, setFilters] = useState<AnalyticsFilters>({ branches: [], sellers: [] });
   const [branch, setBranch] = useState<number | null>(null);
   const [seller, setSeller] = useState<number | null>(null);
-  const [branchMenu, setBranchMenu] = useState(false);
-  const [sellerMenu, setSellerMenu] = useState(false);
-  const [exportMenu, setExportMenu] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState<null | 'pdf' | 'xlsx'>(null);
 
-  useEffect(() => {
-    fetchAnalyticsFilters().then(setFilters).catch(() => undefined);
-  }, []);
+  useEffect(() => { fetchAnalyticsFilters().then(setFilters).catch(() => undefined); }, []);
 
   const load = useCallback(() => {
     fetchAnalytics(period, { branch, seller })
-      .then(setData)
+      .then((d) => { setData(d); setFailed(false); })
+      .catch(() => setFailed(true))
       .finally(() => { setLoading(false); setRefreshing(false); });
   }, [period, branch, seller]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const onRefresh = () => { setRefreshing(true); load(); };
-
   const branchName = branch ? filters.branches.find((b) => b.id === branch)?.name : 'Toutes boutiques';
   const sellerName = seller ? filters.sellers.find((s) => s.id === seller)?.name : 'Tous vendeurs';
 
-  const handleExportExcel = async () => {
-    setExportMenu(false);
-    setExporting(true);
+  const exportExcel = async () => {
+    setExporting('xlsx');
     try {
       await exportAnalyticsExcel({ period, branch, seller });
+      setExportOpen(false);
     } catch {
       Alert.alert('Export', 'Impossible de générer le fichier Excel.');
     } finally {
-      setExporting(false);
+      setExporting(null);
     }
   };
 
-  const handleExportPdf = async () => {
-    setExportMenu(false);
+  const exportPdf = async () => {
     if (!data) return;
-    setExporting(true);
+    setExporting('pdf');
     try {
       const html = buildReportHtml(data, { branchName, sellerName });
-      const { uri } = await Print.printToFileAsync({ html });
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'Rapport Stokeya' });
+      if (Platform.OS === 'web') {
+        await Print.printAsync({ html });
+      } else {
+        const { uri } = await Print.printToFileAsync({ html });
+        if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'Rapport Stokeya', UTI: 'com.adobe.pdf' });
       }
+      setExportOpen(false);
     } catch {
       Alert.alert('Export', 'Impossible de générer le PDF.');
     } finally {
-      setExporting(false);
+      setExporting(null);
     }
   };
 
-  const trendLabels = data ? thinLabels(data.sales_trend.labels) : [];
+  const changePeriod = (p: Period) => { setLoading(true); setPeriod(p); };
   const trendData = data?.sales_trend.revenue.length ? data.sales_trend.revenue : [0];
-
+  const profit = data ? data.revenue_vs_expenses.profit.reduce((s, v) => s + Number(v || 0), 0) : 0;
   const pieData = (data?.payment_methods || []).map((p, i) => ({
-    name: p.label,
-    amount: p.total,
-    color: PIE_COLORS[i % PIE_COLORS.length],
-    legendFontColor: colors.text,
-    legendFontSize: 12,
+    name: p.label, amount: p.total, color: PIE_COLORS[i % PIE_COLORS.length], legendFontColor: colors.text, legendFontSize: 12,
   }));
 
   return (
-    <View style={styles.container}>
-      <AppHeader>
-        <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <Appbar.Content title="Statistiques" subtitle="Analyse de performance" />
-        <Menu
-          visible={exportMenu}
-          onDismiss={() => setExportMenu(false)}
-          anchor={
-            <Appbar.Action
-              icon={exporting ? 'progress-download' : 'download'}
-              disabled={exporting || !data}
-              onPress={() => setExportMenu(true)}
-            />
-          }
+    <Page
+      refreshing={refreshing}
+      onRefresh={() => { setRefreshing(true); load(); }}
+      header={(
+        <PageHeader
+          title="Rapports"
+          subtitle={`${branchName} · ${sellerName}`}
+          actions={[{ icon: 'download', label: 'Exporter le rapport', onPress: () => setExportOpen(true), disabled: !data }]}
         >
-          <Menu.Item leadingIcon="file-pdf-box" title="Exporter en PDF" onPress={handleExportPdf} />
-          <Menu.Item leadingIcon="file-excel" title="Exporter en Excel" onPress={handleExportExcel} />
-        </Menu>
-      </AppHeader>
-
-      <ScrollView
-        contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-      >
-        <SegmentedButtons
-          value={period}
-          onValueChange={(v) => { setLoading(true); setPeriod(v as typeof period); }}
-          buttons={[
-            { value: 'week', label: '7 jours' },
-            { value: 'month', label: '30 jours' },
-            { value: 'year', label: 'Année' },
-          ]}
-          style={styles.segment}
-        />
-
-        {(filters.branches.length > 1 || filters.sellers.length > 1) && (
-          <View style={styles.filterRow}>
-            {filters.branches.length > 1 && (
-              <Menu
-                visible={branchMenu}
-                onDismiss={() => setBranchMenu(false)}
-                anchor={
-                  <Chip icon="store" onPress={() => setBranchMenu(true)} style={styles.filterChip}>
-                    {branchName}
-                  </Chip>
-                }
-              >
-                <Menu.Item title="Toutes boutiques" onPress={() => { setBranch(null); setBranchMenu(false); setLoading(true); }} />
-                <Divider />
-                {filters.branches.map((b) => (
-                  <Menu.Item key={b.id} title={b.name}
-                    onPress={() => { setBranch(b.id); setBranchMenu(false); setLoading(true); }} />
-                ))}
-              </Menu>
-            )}
-            {filters.sellers.length > 1 && (
-              <Menu
-                visible={sellerMenu}
-                onDismiss={() => setSellerMenu(false)}
-                anchor={
-                  <Chip icon="account" onPress={() => setSellerMenu(true)} style={styles.filterChip}>
-                    {sellerName}
-                  </Chip>
-                }
-              >
-                <Menu.Item title="Tous vendeurs" onPress={() => { setSeller(null); setSellerMenu(false); setLoading(true); }} />
-                <Divider />
-                {filters.sellers.map((s) => (
-                  <Menu.Item key={s.id} title={s.name}
-                    onPress={() => { setSeller(s.id); setSellerMenu(false); setLoading(true); }} />
-                ))}
-              </Menu>
-            )}
-          </View>
-        )}
-
-        {loading || !data ? (
-          <ActivityIndicator style={styles.loader} size="large" color={colors.primary} />
-        ) : (
-          <>
-            {/* KPIs */}
-            <View style={styles.kpiGrid}>
-              <KpiCard label="Chiffre d'affaires" value={fmt(data.kpis.revenue)} growth={data.kpis.revenue_growth} />
-              <KpiCard label="Ventes" value={`${data.kpis.sales_count}`} growth={data.kpis.sales_growth} />
-              <KpiCard label="Panier moyen" value={fmt(data.kpis.average_basket)} />
-              <KpiCard label="Produits actifs" value={`${data.kpis.active_products}`} />
+          <Segmented
+            value={period}
+            onChange={changePeriod}
+            options={[{ value: 'week', label: '7 jours' }, { value: 'month', label: '30 jours' }, { value: 'year', label: 'Année' }]}
+          />
+        </PageHeader>
+      )}
+    >
+      {(filters.branches.length > 1 || filters.sellers.length > 1) ? (
+        <View style={styles.filters}>
+          {filters.branches.length > 1 ? (
+            <View style={{ flex: 1, minWidth: 160 }}>
+              <PickerField label="Boutique" icon="storefront-outline" allowClear placeholder="Toutes" value={branch} onChange={(v) => { setLoading(true); setBranch(v as number | null); }} options={filters.branches.map((b) => ({ value: b.id, label: b.name }))} />
             </View>
+          ) : null}
+          {filters.sellers.length > 1 ? (
+            <View style={{ flex: 1, minWidth: 160 }}>
+              <PickerField label="Vendeur" icon="account-outline" allowClear placeholder="Tous" value={seller} onChange={(v) => { setLoading(true); setSeller(v as number | null); }} options={filters.sellers.map((s) => ({ value: s.id, label: s.name }))} />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
 
-            {data.low_stock_count > 0 && (
-              <Chip icon="alert" style={styles.alertChip} textStyle={{ color: colors.error }}>
-                {data.low_stock_count} produit(s) en stock faible
-              </Chip>
-            )}
+      {failed && !data ? <Notice tone="warning" message="Statistiques indisponibles. Vérifiez votre connexion puis tirez pour réessayer." /> : null}
 
-            {/* Sales trend */}
-            <Card style={styles.card}>
-              <Card.Title title="Évolution du chiffre d'affaires" titleVariant="titleMedium" />
-              <Card.Content>
-                <LineChart
-                  data={{ labels: trendLabels, datasets: [{ data: trendData }] }}
-                  width={CHART_W}
-                  height={220}
-                  chartConfig={baseChartConfig}
-                  bezier
-                  fromZero
-                  formatYLabel={(y) => compact(Number(y))}
-                  style={styles.chart}
-                />
-              </Card.Content>
-            </Card>
+      {loading || !data ? (failed ? null : <LoadingView label="Calcul des statistiques…" />) : (
+        <>
+          <View style={styles.kpis}>
+            <StatTile label="Chiffre d’affaires" value={formatMoneyCompact(data.kpis.revenue)} icon="cash-multiple" hint={`${data.kpis.revenue_growth >= 0 ? '▲' : '▼'} ${Math.abs(data.kpis.revenue_growth)} %`} color={data.kpis.revenue_growth >= 0 ? colors.success : colors.error} style={styles.kpi} />
+            <StatTile label="Ventes" value={formatNumber(data.kpis.sales_count)} icon="receipt-text-outline" hint={`${data.kpis.sales_growth >= 0 ? '▲' : '▼'} ${Math.abs(data.kpis.sales_growth)} %`} color={data.kpis.sales_growth >= 0 ? colors.success : colors.error} style={styles.kpi} />
+            <StatTile label="Panier moyen" value={formatMoneyCompact(data.kpis.average_basket)} icon="basket-outline" color={colors.info} style={styles.kpi} />
+            <StatTile label="Bénéfice (6 mois)" value={formatMoneyCompact(profit)} icon="trending-up" color={profit >= 0 ? colors.success : colors.error} style={styles.kpi} />
+          </View>
+          {data.low_stock_count > 0 ? <View style={{ marginTop: spacing.md }}><Notice tone="warning" message={`${data.low_stock_count} produit(s) en stock faible.`} /></View> : null}
 
-            {/* Revenue vs expenses */}
-            <Card style={styles.card}>
-              <Card.Title title="Recettes vs Dépenses" subtitle="6 derniers mois" titleVariant="titleMedium" />
-              <Card.Content>
-                <LineChart
-                  data={{
-                    labels: data.revenue_vs_expenses.labels,
-                    datasets: [
-                      { data: data.revenue_vs_expenses.revenue.length ? data.revenue_vs_expenses.revenue : [0], color: (o = 1) => `rgba(46, 125, 50, ${o})` },
-                      { data: data.revenue_vs_expenses.expenses.length ? data.revenue_vs_expenses.expenses : [0], color: (o = 1) => `rgba(198, 40, 40, ${o})` },
-                    ],
-                    legend: ['Recettes', 'Dépenses'],
-                  }}
-                  width={CHART_W}
-                  height={220}
-                  chartConfig={baseChartConfig}
-                  bezier
-                  fromZero
-                  formatYLabel={(y) => compact(Number(y))}
-                  style={styles.chart}
-                />
-              </Card.Content>
-            </Card>
+          <SectionHeader title="Chiffre d’affaires" />
+          <Card>
+            <LineChart
+              data={{ labels: thinLabels(data.sales_trend.labels), datasets: [{ data: trendData }] }}
+              width={chartWidth}
+              height={210}
+              chartConfig={chartConfig}
+              withInnerLines
+              withOuterLines={false}
+              bezier
+              fromZero
+              formatYLabel={(y) => compact(Number(y))}
+              style={styles.chart}
+            />
+          </Card>
 
-            {/* Payment methods pie */}
-            {pieData.length > 0 && (
-              <Card style={styles.card}>
-                <Card.Title title="Modes de paiement" titleVariant="titleMedium" />
-                <Card.Content>
-                  <PieChart
-                    data={pieData}
-                    width={CHART_W}
-                    height={200}
-                    chartConfig={baseChartConfig}
-                    accessor="amount"
-                    backgroundColor="transparent"
-                    paddingLeft="8"
-                    absolute
-                  />
-                </Card.Content>
+          <SectionHeader title="Recettes et dépenses · 6 mois" />
+          <Card>
+            <LineChart
+              data={{
+                labels: data.revenue_vs_expenses.labels,
+                datasets: [
+                  { data: data.revenue_vs_expenses.revenue.length ? data.revenue_vs_expenses.revenue : [0], color: (o = 1) => `rgba(15, 118, 110, ${o})` },
+                  { data: data.revenue_vs_expenses.expenses.length ? data.revenue_vs_expenses.expenses : [0], color: (o = 1) => `rgba(198, 40, 40, ${o})` },
+                ],
+                legend: ['Recettes', 'Dépenses'],
+              }}
+              width={chartWidth}
+              height={220}
+              chartConfig={{ ...chartConfig, fillShadowGradientFromOpacity: 0 }}
+              bezier
+              fromZero
+              withOuterLines={false}
+              formatYLabel={(y) => compact(Number(y))}
+              style={styles.chart}
+            />
+          </Card>
+
+          {pieData.length ? (
+            <>
+              <SectionHeader title="Modes de paiement" />
+              <Card>
+                <PieChart data={pieData} width={chartWidth} height={190} chartConfig={chartConfig} accessor="amount" backgroundColor="transparent" paddingLeft="4" absolute />
               </Card>
-            )}
+            </>
+          ) : null}
 
-            {/* Category breakdown */}
-            {data.category_breakdown.length > 0 && (
-              <Card style={styles.card}>
-                <Card.Title title="CA par catégorie" titleVariant="titleMedium" />
-                <Card.Content>
-                  <BarChart
-                    data={{
-                      labels: data.category_breakdown.map((c) => c.name.slice(0, 8)),
-                      datasets: [{ data: data.category_breakdown.map((c) => c.revenue) }],
-                    }}
-                    width={CHART_W}
-                    height={220}
-                    chartConfig={{
-                      ...baseChartConfig,
-                      color: (o = 1) => `rgba(0, 137, 123, ${o})`,
-                      formatYLabel: (y: string) => compact(Number(y)),
-                    }}
-                    fromZero
-                    showValuesOnTopOfBars
-                    yAxisLabel=""
-                    yAxisSuffix=""
-                    style={styles.chart}
-                    verticalLabelRotation={20}
-                  />
-                </Card.Content>
+          {data.category_breakdown.length ? (
+            <>
+              <SectionHeader title="Par catégorie" />
+              <Card>
+                <BarChart
+                  data={{ labels: data.category_breakdown.map((c) => c.name.slice(0, 9)), datasets: [{ data: data.category_breakdown.map((c) => c.revenue) }] }}
+                  width={chartWidth}
+                  height={220}
+                  chartConfig={{ ...chartConfig, formatYLabel: (y: string) => compact(Number(y)) }}
+                  fromZero
+                  yAxisLabel=""
+                  yAxisSuffix=""
+                  withInnerLines={false}
+                  style={styles.chart}
+                  verticalLabelRotation={20}
+                />
               </Card>
-            )}
+            </>
+          ) : null}
 
-            {/* Top products */}
-            <Card style={styles.card}>
-              <Card.Title title="Top produits" titleVariant="titleMedium" />
-              <Card.Content>
-                {data.top_products.length === 0 ? (
-                  <Text style={styles.muted}>Aucune vente sur la période.</Text>
-                ) : (
-                  data.top_products.map((p, i) => {
-                    const max = data.top_products[0].revenue || 1;
-                    return (
-                      <View key={p.id} style={styles.topRow}>
-                        <View style={styles.topInfo}>
-                          <Text variant="bodyMedium" numberOfLines={1} style={styles.topName}>
-                            {i + 1}. {p.name}
-                          </Text>
-                          <Text variant="bodySmall" style={styles.muted}>{fmt(p.revenue)}</Text>
-                        </View>
-                        <View style={styles.barTrack}>
-                          <View style={[styles.barFill, { width: `${(p.revenue / max) * 100}%` }]} />
-                        </View>
-                      </View>
-                    );
-                  })
-                )}
-              </Card.Content>
-            </Card>
-          </>
-        )}
-      </ScrollView>
-    </View>
-  );
-}
+          <SectionHeader title="Meilleures ventes" />
+          <Card>
+            {data.top_products.length === 0 ? (
+              <Text style={styles.muted}>Aucune vente sur la période.</Text>
+            ) : data.top_products.map((p, i) => {
+              const max = data.top_products[0].revenue || 1;
+              return (
+                <View key={p.id} style={styles.top} accessible accessibilityLabel={`${i + 1}. ${p.name}, ${formatMoney(p.revenue)}, ${p.quantity} vendus`}>
+                  <View style={styles.topHead}>
+                    <Text style={styles.topName} numberOfLines={1}>{i + 1}. {p.name}</Text>
+                    <Text style={styles.topValue}>{formatMoney(p.revenue)}</Text>
+                  </View>
+                  <View style={styles.track}><View style={[styles.fill, { width: `${(p.revenue / max) * 100}%` }]} /></View>
+                  <Text style={styles.muted}>{formatNumber(p.quantity)} vendu(s)</Text>
+                </View>
+              );
+            })}
+          </Card>
+        </>
+      )}
 
-function KpiCard({ label, value, growth }: { label: string; value: string; growth?: number }) {
-  const positive = (growth ?? 0) >= 0;
-  return (
-    <Card style={styles.kpiCard}>
-      <Card.Content style={styles.kpiContent}>
-        <Text variant="bodySmall" style={styles.muted} numberOfLines={1}>{label}</Text>
-        <Text variant="titleMedium" style={styles.kpiValue} numberOfLines={1}>{value}</Text>
-        {growth !== undefined && (
-          <Text variant="bodySmall" style={{ color: positive ? colors.success : colors.error }}>
-            {positive ? '▲' : '▼'} {Math.abs(growth)}%
-          </Text>
-        )}
-      </Card.Content>
-    </Card>
+      <Sheet visible={exportOpen} title="Exporter le rapport" subtitle={`${branchName} · ${sellerName}`} onClose={() => setExportOpen(false)}>
+        <ListItem icon="file-pdf-box" iconColor={colors.error} title={Platform.OS === 'web' ? 'Imprimer / PDF' : 'Rapport PDF'} subtitle="Mise en page prête à partager" onPress={() => void exportPdf()} right={exporting === 'pdf' ? <Text style={styles.muted}>…</Text> : undefined} />
+        <ListItem icon="microsoft-excel" iconColor="#1D6F42" title="Fichier Excel" subtitle="Toutes les données, pour votre comptable" onPress={() => void exportExcel()} right={exporting === 'xlsx' ? <Text style={styles.muted}>…</Text> : undefined} />
+      </Sheet>
+    </Page>
   );
 }
 
@@ -411,24 +309,15 @@ function buildReportHtml(d: Analytics, ctx: { branchName?: string; sellerName?: 
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  header: { backgroundColor: colors.surface },
-  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
-  filterChip: { backgroundColor: colors.surface },
-  content: { padding: spacing.md, paddingBottom: spacing.xl },
-  segment: { marginBottom: spacing.md },
-  loader: { marginTop: 48 },
-  kpiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.sm },
-  kpiCard: { width: (SCREEN_W - spacing.md * 2 - spacing.sm) / 2, backgroundColor: colors.surface },
-  kpiContent: { gap: 2 },
-  kpiValue: { fontWeight: '700', color: colors.text },
-  muted: { color: colors.textMuted },
-  alertChip: { backgroundColor: colors.error + '15', marginBottom: spacing.sm, alignSelf: 'flex-start' },
-  card: { marginBottom: spacing.md, backgroundColor: colors.surface },
-  chart: { borderRadius: radius.md, marginVertical: spacing.sm },
-  topRow: { marginBottom: spacing.sm },
-  topInfo: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
-  topName: { flex: 1, marginRight: spacing.sm },
-  barTrack: { height: 8, borderRadius: 4, backgroundColor: colors.border, overflow: 'hidden' },
-  barFill: { height: 8, borderRadius: 4, backgroundColor: colors.primary },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  kpis: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  kpi: { flexBasis: '46%', flexGrow: 1, minWidth: 140 },
+  chart: { marginLeft: -spacing.md, borderRadius: radius.md },
+  muted: { ...type.small, color: colors.textMuted },
+  top: { marginBottom: spacing.md },
+  topHead: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm, marginBottom: 6 },
+  topName: { flex: 1, ...type.bodyStrong, color: colors.text },
+  topValue: { ...type.bodyStrong, color: colors.text },
+  track: { height: 8, borderRadius: 4, backgroundColor: colors.secondarySoft, overflow: 'hidden', marginBottom: 4 },
+  fill: { height: '100%', borderRadius: 4, backgroundColor: colors.primary },
 });

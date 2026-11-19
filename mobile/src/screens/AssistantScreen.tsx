@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ComponentRef, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -11,13 +11,13 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Appbar, IconButton, Text } from 'react-native-paper';
+import { IconButton, Text } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import AppHeader from '../components/AppHeader';
+import { PageHeader } from '../components/ui/Page';
 import { useAppSelector } from '../store/hooks';
 import { fetchSubscription, type Subscription } from '../api/subscription';
 import { colors } from '../theme/colors';
@@ -114,7 +114,7 @@ export default function AssistantScreen() {
   const [input, setInput] = useState('');
   const [typing, setTyping] = useState(false);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const loaded = useRef(false);
 
@@ -134,7 +134,7 @@ export default function AssistantScreen() {
 
   const subscriptionLine = useCallback(() => {
     if (!subscription) return '';
-    if (!subscription.is_valid) return `\nVotre situation : **${subscription.plan_name}**, abonnement **expiré**. Renouvelez pour retrouver l’accès complet.`;
+    if (!subscription.is_valid) return `\nVotre situation : **${subscription.plan_name}**, abonnement **expiré**. Vos données sont conservées.`;
     const days = (subscription as Subscription & { days_remaining?: number | null }).days_remaining;
     const p = subscription.usage?.products as { used: number; limit: number; unlimited: boolean } | undefined;
     const usage = p && !p.unlimited ? ` Produits utilisés : ${p.used} / ${p.limit}.` : '';
@@ -218,7 +218,7 @@ export default function AssistantScreen() {
   );
 
   const Suggestion = ({ id, label }: { id: string; label: string }) => (
-    <Pressable onPress={() => pick(id)} style={({ pressed }) => [styles.suggestion, pressed && { opacity: 0.6 }]}>
+    <Pressable onPress={() => pick(id)} accessibilityRole="button" accessibilityLabel={label} style={({ pressed }) => [styles.suggestion, pressed && { opacity: 0.6 }]}>
       <Text style={styles.suggestionText}>{label}</Text>
       <MaterialCommunityIcons name="arrow-right" size={15} color={colors.primaryDark} />
     </Pressable>
@@ -226,18 +226,20 @@ export default function AssistantScreen() {
 
   return (
     <View style={styles.container}>
-      <AppHeader>
-        <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <View style={styles.headerAvatar}>
-          <MaterialCommunityIcons name="robot-happy-outline" size={20} color="#fff" />
-          <View style={styles.online} />
-        </View>
-        <Appbar.Content title="Assistant Stokeya" subtitle="Répond instantanément · 24h/24" titleStyle={styles.headerTitle} />
-        <IconButton icon="restart" onPress={() => { clearTimeout(timer.current); setTyping(false); setMsgs([]); }} accessibilityLabel="Nouvelle conversation" />
-      </AppHeader>
+      <PageHeader
+        title="Assistant Stokeya"
+        subtitle="Répond instantanément · 24h/24"
+        leading={(
+          <View style={styles.headerAvatar} accessibilityElementsHidden importantForAccessibility="no">
+            <MaterialCommunityIcons name="robot-happy-outline" size={20} color="#fff" />
+            <View style={styles.online} />
+          </View>
+        )}
+        actions={[{ icon: 'restart', label: 'Nouvelle conversation', onPress: () => { clearTimeout(timer.current); setTyping(false); setMsgs([]); } }]}
+      />
 
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}>
-        <ScrollView ref={scrollRef} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled" accessibilityLiveRegion="polite">
           <BotRow><RichText text={greeting} /></BotRow>
           {msgs.length === 0 && (
             <FadeIn style={{ gap: 6 }}>
@@ -258,7 +260,7 @@ export default function AssistantScreen() {
                     {m.actions.map((a) => {
                       const wa = a.href?.includes('wa.me');
                       return (
-                        <Pressable key={a.label} onPress={() => run(a)} style={({ pressed }) => [styles.action, wa && { backgroundColor: '#25D366' }, pressed && { opacity: 0.75 }]}>
+                        <Pressable key={a.label} onPress={() => run(a)} accessibilityRole={a.href ? 'link' : 'button'} accessibilityLabel={a.label} style={({ pressed }) => [styles.action, wa && { backgroundColor: '#25D366' }, pressed && { opacity: 0.75 }]}>
                           {wa && <MaterialCommunityIcons name="whatsapp" size={15} color="#fff" />}
                           {a.href?.startsWith('mailto:') && <MaterialCommunityIcons name="email-outline" size={15} color="#fff" />}
                           <Text style={styles.actionText}>{a.label}</Text>
@@ -275,8 +277,8 @@ export default function AssistantScreen() {
                     </Text>
                     {!m.voted && (
                       <>
-                        <IconButton icon="thumb-up-outline" size={16} onPress={() => vote(m.id, 'up')} style={styles.voteBtn} />
-                        <IconButton icon="thumb-down-outline" size={16} onPress={() => vote(m.id, 'down')} style={styles.voteBtn} />
+                        <IconButton icon="thumb-up-outline" size={18} onPress={() => vote(m.id, 'up')} style={styles.voteBtn} accessibilityLabel="Réponse utile" />
+                        <IconButton icon="thumb-down-outline" size={18} onPress={() => vote(m.id, 'down')} style={styles.voteBtn} accessibilityLabel="Réponse pas utile" />
                       </>
                     )}
                   </View>
@@ -303,12 +305,14 @@ export default function AssistantScreen() {
               onSubmitEditing={send}
               returnKeyType="send"
               maxLength={400}
+              accessibilityLabel="Votre question"
+              maxFontSizeMultiplier={1.5}
             />
-            <Pressable onPress={send} disabled={!input.trim() || typing} style={[styles.sendBtn, (!input.trim() || typing) && { backgroundColor: colors.border }]}>
+            <Pressable onPress={send} disabled={!input.trim() || typing} accessibilityRole="button" accessibilityLabel="Envoyer" accessibilityState={{ disabled: !input.trim() || typing }} style={[styles.sendBtn, (!input.trim() || typing) && { backgroundColor: colors.border }]}>
               <MaterialCommunityIcons name="send" size={18} color="#fff" />
             </Pressable>
           </View>
-          <Pressable onPress={() => Linking.openURL(SUPPORT.whatsapp).catch(() => undefined)}>
+          <Pressable onPress={() => Linking.openURL(SUPPORT.whatsapp).catch(() => undefined)} accessibilityRole="link" style={{ minHeight: 32, justifyContent: 'center' }}>
             <Text style={styles.human}>Besoin d’une personne ? <Text style={{ color: colors.primary, fontWeight: '700' }}>WhatsApp {SUPPORT.phone}</Text></Text>
           </Pressable>
         </View>
@@ -319,17 +323,16 @@ export default function AssistantScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  headerTitle: { fontWeight: '700', fontSize: 16, color: colors.secondary },
-  headerAvatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
+  headerAvatar: { width: 38, height: 38, borderRadius: 19, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
   online: { position: 'absolute', right: 0, bottom: 0, width: 10, height: 10, borderRadius: 5, backgroundColor: '#4ADE80', borderWidth: 2, borderColor: '#fff' },
-  list: { padding: 16, gap: 12 },
+  list: { padding: 16, gap: 12, width: '100%', maxWidth: 820, alignSelf: 'center' },
   caption: { fontSize: 12, fontWeight: '600', color: colors.textMuted, marginLeft: 4, marginBottom: 2 },
   botRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, maxWidth: '94%' },
   botAvatar: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   botBubble: { flexShrink: 1, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 14, paddingVertical: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16, borderBottomRightRadius: 16, borderBottomLeftRadius: 4 },
   typing: { flexDirection: 'row', gap: 5, paddingVertical: 14 },
   dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.primary },
-  msgText: { flexShrink: 1, fontSize: 14, lineHeight: 21, color: colors.text },
+  msgText: { flexShrink: 1, fontSize: 15, lineHeight: 22, color: colors.text },
   bold: { fontWeight: '700' },
   stepRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-start' },
   stepBadge: { minWidth: 20, height: 20, borderRadius: 10, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
@@ -337,18 +340,18 @@ const styles = StyleSheet.create({
   stepNum: { fontSize: 11, fontWeight: '700', color: '#fff' },
   userRow: { alignSelf: 'flex-end', maxWidth: '82%' },
   userBubble: { backgroundColor: colors.primary, paddingHorizontal: 14, paddingVertical: 9, borderTopLeftRadius: 16, borderTopRightRadius: 16, borderBottomLeftRadius: 16, borderBottomRightRadius: 4 },
-  userText: { color: '#fff', fontSize: 14, lineHeight: 20 },
+  userText: { color: '#fff', fontSize: 15, lineHeight: 21 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
-  action: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: colors.primary, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10 },
+  action: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 40, backgroundColor: colors.primary, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10 },
   actionText: { color: '#fff', fontSize: 13, fontWeight: '600' },
   feedback: { flexDirection: 'row', alignItems: 'center', marginTop: 10, paddingTop: 4, borderTopWidth: 1, borderTopColor: colors.border },
   feedbackText: { flex: 1, fontSize: 12, color: colors.textMuted },
   voteBtn: { margin: 0 },
-  suggestion: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, backgroundColor: 'rgba(13,148,136,0.07)', borderWidth: 1, borderColor: 'rgba(13,148,136,0.2)' },
+  suggestion: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 44, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, backgroundColor: 'rgba(13,148,136,0.07)', borderWidth: 1, borderColor: 'rgba(13,148,136,0.2)' },
   suggestionText: { flex: 1, fontSize: 13, fontWeight: '500', color: colors.primaryDark },
   inputBar: { paddingHorizontal: 12, paddingTop: 10, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border },
   inputWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 24, paddingLeft: 14, paddingRight: 4, paddingVertical: 4 },
   input: { flex: 1, fontSize: 14, color: colors.text, paddingVertical: Platform.OS === 'ios' ? 8 : 4 },
-  sendBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
-  human: { textAlign: 'center', fontSize: 11, color: colors.textMuted, marginTop: 6 },
+  sendBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  human: { textAlign: 'center', fontSize: 12, color: colors.textMuted, marginTop: 4 },
 });

@@ -1,17 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  Alert,
-  FlatList,
-  Modal,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
-import { Appbar, Button, Card, Chip, Searchbar, Text, TextInput } from 'react-native-paper';
-import AppHeader from '../components/AppHeader';
-import { useNavigation } from '@react-navigation/native';
+import { FlatList, Linking, Modal, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Page, { PageHeader } from '../components/ui/Page';
+import { Avatar, Badge, Button, Card, EmptyState, Fab, KeyValue, ListItem, LoadingView, Notice, SearchField, SectionHeader, StatTile } from '../components/ui/kit';
+import { Field, Row } from '../components/ui/forms';
+import Sheet from '../components/ui/Sheet';
 import {
   addCustomerNote,
   backfillCustomerStats,
@@ -25,228 +19,243 @@ import {
   type Customer,
   type CustomerProfile,
 } from '../api/customers';
-import { colors, spacing } from '../theme/colors';
+import { getApiErrorMessage } from '../api/errors';
+import { colors, radius, spacing, type } from '../theme/colors';
+import { formatDate, formatMoney, formatMoneyCompact, formatNumber } from '../utils/format';
+import { success as hapticSuccess } from '../utils/haptics';
+import { assertWritable } from '../subscription/lock';
 
-function money(v?: string | number) {
-  return `${Number(v || 0).toLocaleString('fr-FR')} XOF`;
+const STATUS_TONE: Record<string, 'success' | 'neutral' | 'info' | 'warning'> = {
+  actif: 'success', inactif: 'neutral', nouveau: 'info', a_risque: 'warning',
+};
+
+function whatsappLink(phone: string) {
+  const digits = phone.replace(/\D/g, '');
+  return `https://wa.me/${digits}`;
 }
 
 export default function CustomersScreen() {
-  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [dashboard, setDashboard] = useState<CrmDashboard | null>(null);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ name: '', phone: '', email: '', city: '' });
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<CustomerProfile | null>(null);
-  const [noteText, setNoteText] = useState('');
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [note, setNote] = useState('');
 
   const load = useCallback(async (q?: string) => {
-    const [dash, list] = await Promise.all([
-      fetchCrmDashboard(),
-      fetchCustomersEnriched({ search: q || undefined }),
-    ]);
-    setDashboard(dash);
-    setCustomers(list);
+    try {
+      const [dash, list] = await Promise.all([fetchCrmDashboard().catch(() => null), fetchCustomersEnriched({ search: q || undefined })]);
+      setDashboard(dash);
+      setCustomers(list);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, []);
 
   useEffect(() => {
-    load().finally(() => setLoading(false));
-  }, [load]);
+    const t = setTimeout(() => { void load(search.trim() || undefined); }, search ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [search, load]);
 
-  const handleCreate = async () => {
-    if (!form.name.trim()) return;
+  const create = async () => {
+    if (!form.name.trim()) return setError('Le nom est obligatoire.');
     setSaving(true);
+    setError(null);
     try {
-      await createCustomer(form);
+      await createCustomer({ ...form, name: form.name.trim() });
+      hapticSuccess();
+      setCreating(false);
       setForm({ name: '', phone: '', email: '', city: '' });
-      setShowForm(false);
       await load(search.trim() || undefined);
-    } catch {
-      Alert.alert('Erreur', 'Impossible de créer le client.');
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Impossible de créer le client.'));
     } finally {
       setSaving(false);
     }
   };
 
   const openProfile = async (id: number) => {
+    setProfileLoading(true);
+    setProfile({ id } as CustomerProfile);
     try {
       setProfile(await fetchCustomerProfile(id));
-      setNoteText('');
+      setNote('');
     } catch {
-      Alert.alert('Erreur', 'Impossible de charger la fiche client.');
+      setProfile(null);
+    } finally {
+      setProfileLoading(false);
     }
   };
 
   const submitNote = async () => {
-    if (!profile || !noteText.trim()) return;
-    await addCustomerNote(profile.id, noteText.trim());
+    if (!profile || !note.trim()) return;
+    await addCustomerNote(profile.id, note.trim());
     setProfile(await fetchCustomerProfile(profile.id));
-    setNoteText('');
-  };
-
-  const recalculate = async () => {
-    setSaving(true);
-    try {
-      await backfillCustomerStats();
-      await load(search.trim() || undefined);
-    } catch {
-      Alert.alert('Erreur', 'Recalcul impossible.');
-    } finally {
-      setSaving(false);
-    }
+    setNote('');
+    hapticSuccess();
   };
 
   return (
-    <View style={styles.container}>
-      <AppHeader>
-        <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <Appbar.Content title="CRM Clients" subtitle={`${customers.length} client(s)`} />
-        <Appbar.Action icon="refresh" onPress={recalculate} />
-        <Appbar.Action icon="plus" onPress={() => setShowForm(!showForm)} />
-      </AppHeader>
-
-      {showForm && (
-        <View style={styles.form}>
-          <TextInput label="Nom" mode="outlined" value={form.name} onChangeText={(v) => setForm({ ...form, name: v })} style={styles.input} />
-          <TextInput label="Téléphone" mode="outlined" value={form.phone} onChangeText={(v) => setForm({ ...form, phone: v })} style={styles.input} />
-          <TextInput label="Email" mode="outlined" value={form.email} onChangeText={(v) => setForm({ ...form, email: v })} style={styles.input} />
-          <TextInput label="Ville" mode="outlined" value={form.city} onChangeText={(v) => setForm({ ...form, city: v })} style={styles.input} />
-          <Button mode="contained" onPress={handleCreate} loading={saving}>Enregistrer</Button>
-        </View>
+    <Page
+      scroll={false}
+      header={(
+        <PageHeader
+          title="Clients"
+          subtitle={`${formatNumber(dashboard?.total_customers ?? customers.length)} client(s)`}
+          actions={[{ icon: 'calculator-variant-outline', label: 'Recalculer les statistiques', onPress: () => { void backfillCustomerStats().then(() => load(search.trim() || undefined)); } }]}
+        >
+          <SearchField value={search} onChangeText={setSearch} placeholder="Nom, téléphone, e-mail" />
+        </PageHeader>
       )}
-
-      {dashboard && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.kpiScroll} contentContainerStyle={styles.kpiRow}>
-          {[
-            ['Clients', String(dashboard.total_customers)],
-            ['Nouveaux', String(dashboard.new_this_month)],
-            ['CA', money(dashboard.revenue)],
-            ['VIP', String(dashboard.vip_count)],
-            ['Actifs', String(dashboard.active_count)],
-            ['Fidél.', `${dashboard.retention_rate}%`],
-          ].map(([label, value]) => (
-            <Card key={label} style={styles.kpiCard}>
-              <Card.Content>
-                <Text variant="labelSmall">{label}</Text>
-                <Text variant="titleMedium">{value}</Text>
-              </Card.Content>
-            </Card>
-          ))}
-        </ScrollView>
+    >
+      {loading ? <LoadingView /> : (
+        <FlatList
+          data={customers}
+          keyExtractor={(i) => String(i.id)}
+          contentContainerStyle={styles.list}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(search.trim() || undefined); }} tintColor={colors.primary} />}
+          ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
+          ListHeaderComponent={dashboard && !search ? (
+            <View style={styles.kpis}>
+              <StatTile label="Chiffre d’affaires" value={formatMoneyCompact(dashboard.revenue)} icon="cash-multiple" style={styles.kpi} />
+              <StatTile label="Nouveaux ce mois" value={formatNumber(dashboard.new_this_month)} icon="account-plus-outline" color={colors.info} style={styles.kpi} />
+              <StatTile label="Clients VIP" value={formatNumber(dashboard.vip_count)} icon="star-outline" color={colors.accent} style={styles.kpi} />
+              <StatTile label="Fidélisation" value={`${dashboard.retention_rate}%`} icon="heart-outline" color={colors.coral} style={styles.kpi} />
+            </View>
+          ) : undefined}
+          ListEmptyComponent={<EmptyState icon="account-group-outline" title={search ? 'Aucun résultat' : 'Aucun client'} message={search ? undefined : 'Enregistrez vos clients pour suivre leurs achats, crédits et fidélité.'} action={search ? undefined : 'Ajouter un client'} onAction={search ? undefined : () => setCreating(true)} />}
+          renderItem={({ item }) => (
+            <ListItem
+              avatar={item.name}
+              title={item.name}
+              subtitle={`${item.phone || 'Sans téléphone'} · ${formatNumber(item.orders_count ?? item.sales_count ?? 0)} achat(s)`}
+              meta={item.total_spent ? `Total dépensé : ${formatMoney(item.total_spent)}` : undefined}
+              right={item.status ? <Badge label={CUSTOMER_STATUS_LABELS[item.status] || item.status} tone={STATUS_TONE[item.status] || 'neutral'} /> : undefined}
+              onPress={() => void openProfile(item.id)}
+              style={styles.item}
+            />
+          )}
+        />
       )}
+      <Fab label="Client" icon="account-plus" onPress={() => { if (assertWritable()) { setError(null); setCreating(true); } }} />
 
-      <Searchbar
-        placeholder="Rechercher..."
-        value={search}
-        onChangeText={async (v) => {
-          setSearch(v);
-          await load(v.trim() || undefined);
-        }}
-        style={styles.search}
-      />
+      <Sheet
+        visible={creating}
+        title="Nouveau client"
+        onClose={() => setCreating(false)}
+        footer={<Button label="Enregistrer" icon="check" onPress={() => void create()} loading={saving} style={{ flex: 1 }} />}
+      >
+        {error ? <View style={{ marginBottom: spacing.md }}><Notice tone="error" message={error} /></View> : null}
+        <Field label="Nom complet" required value={form.name} onChangeText={(v) => setForm({ ...form, name: v })} autoCapitalize="words" autoFocus />
+        <Field label="Téléphone" keyboardType="phone-pad" value={form.phone} onChangeText={(v) => setForm({ ...form, phone: v })} />
+        <Row>
+          <Field label="E-mail" keyboardType="email-address" autoCapitalize="none" value={form.email} onChangeText={(v) => setForm({ ...form, email: v })} containerStyle={{ flex: 1 }} />
+          <Field label="Ville" value={form.city} onChangeText={(v) => setForm({ ...form, city: v })} containerStyle={{ flex: 1 }} />
+        </Row>
+      </Sheet>
 
-      <FlatList
-        data={customers}
-        keyExtractor={(item) => item.id.toString()}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(search.trim() || undefined)} />}
-        contentContainerStyle={styles.list}
-        renderItem={({ item }) => (
-          <Pressable onPress={() => openProfile(item.id)}>
-            <Card style={styles.card}>
-              <Card.Content>
-                <Text variant="titleMedium">{item.name}</Text>
-                <Text variant="bodySmall" style={styles.meta}>
-                  {item.phone || '—'} · {item.orders_count ?? item.sales_count ?? 0} cmd · {money(item.total_spent)}
-                </Text>
-                <View style={styles.chips}>
-                  {item.status ? <Chip compact>{CUSTOMER_STATUS_LABELS[item.status] || item.status}</Chip> : null}
-                  {item.loyalty_level ? <Chip compact>{LOYALTY_LEVEL_LABELS[item.loyalty_level] || item.loyalty_level}</Chip> : null}
-                  {typeof item.score === 'number' ? <Chip compact>{item.score}/100</Chip> : null}
-                </View>
-              </Card.Content>
-            </Card>
-          </Pressable>
-        )}
-        ListEmptyComponent={<Text style={styles.empty}>Aucun client</Text>}
-      />
-
-      <Modal visible={!!profile} animationType="slide" onRequestClose={() => setProfile(null)}>
+      <Modal visible={!!profile} animationType="slide" onRequestClose={() => setProfile(null)} presentationStyle="fullScreen">
         <View style={styles.modal}>
-          <AppHeader>
-            <Appbar.BackAction onPress={() => setProfile(null)} />
-            <Appbar.Content title={profile?.name || 'Fiche client'} />
-          </AppHeader>
-          {profile && (
-            <ScrollView contentContainerStyle={styles.modalBody}>
-              <Text variant="bodyMedium">{profile.phone || '—'} · {profile.email || '—'}</Text>
-              <Text variant="bodySmall" style={styles.meta}>
-                {profile.city || '—'} · {CUSTOMER_STATUS_LABELS[profile.status || ''] || profile.status}
-              </Text>
-              <Text variant="titleSmall" style={styles.section}>
-                Score {profile.score}/100 — {profile.score_label}
-              </Text>
-              <Text variant="bodyMedium">
-                LTV {money(profile.ltv)} · {profile.orders_count} commandes · {profile.loyalty_points} pts
-              </Text>
-              <Text variant="bodySmall" style={styles.meta}>
-                Fréquence : {profile.purchase_frequency || '—'}
-              </Text>
+          <PageHeader title={profile?.name || 'Fiche client'} subtitle={profile?.phone || undefined} back onBack={() => setProfile(null)} />
+          {profileLoading || !profile?.name ? <LoadingView /> : (
+            <ScrollView contentContainerStyle={[styles.modalBody, { paddingBottom: spacing.xl + insets.bottom }]}>
+              <Card style={styles.profileHead}>
+                <Avatar name={profile.name} size={60} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.profileName}>{profile.name}</Text>
+                  <Text style={styles.profileMeta}>{[profile.city, profile.email].filter(Boolean).join(' · ') || 'Aucune information'}</Text>
+                  <View style={styles.badges}>
+                    {profile.status ? <Badge label={CUSTOMER_STATUS_LABELS[profile.status] || profile.status} tone={STATUS_TONE[profile.status] || 'neutral'} /> : null}
+                    {profile.loyalty_level ? <Badge label={LOYALTY_LEVEL_LABELS[profile.loyalty_level] || profile.loyalty_level} tone="warning" icon="star" /> : null}
+                  </View>
+                </View>
+              </Card>
+              {profile.phone ? (
+                <View style={styles.contact}>
+                  <Button label="Appeler" icon="phone" variant="outline" onPress={() => void Linking.openURL(`tel:${profile.phone}`)} style={{ flex: 1 }} />
+                  <Button label="WhatsApp" icon="whatsapp" variant="secondary" onPress={() => void Linking.openURL(whatsappLink(profile.phone))} style={{ flex: 1 }} />
+                </View>
+              ) : null}
 
-              {(profile.recommendations || []).map((r) => (
-                <Text key={r} style={styles.reco}>• {r}</Text>
-              ))}
+              <View style={styles.kpis}>
+                <StatTile label="Valeur client" value={formatMoneyCompact(profile.ltv)} icon="cash" style={styles.kpi} />
+                <StatTile label="Achats" value={formatNumber(profile.orders_count ?? 0)} icon="receipt-text-outline" color={colors.info} style={styles.kpi} />
+                <StatTile label="Points fidélité" value={formatNumber(profile.loyalty_points)} icon="star-circle-outline" color={colors.accent} style={styles.kpi} />
+                <StatTile label="Score" value={`${profile.score ?? 0}/100`} icon="speedometer" color={colors.secondary} hint={profile.score_label} style={styles.kpi} />
+              </View>
 
-              <Text variant="titleSmall" style={styles.section}>Produits préférés</Text>
-              {(profile.preferred_products || []).slice(0, 5).map((p) => (
-                <Text key={p.product_id}>{p.name} — {p.times}× {'★'.repeat(p.stars)}</Text>
-              ))}
+              {(profile.recommendations || []).length ? (
+                <>
+                  <SectionHeader title="Conseils" />
+                  {(profile.recommendations || []).map((r) => (
+                    <View key={r} style={{ marginBottom: spacing.sm }}><Notice tone="info" icon="lightbulb-on-outline" message={r} /></View>
+                  ))}
+                </>
+              ) : null}
 
-              <Text variant="titleSmall" style={styles.section}>Historique</Text>
-              {(profile.order_history || []).slice(0, 10).map((o) => (
-                <Text key={`${o.source}-${o.id}`} variant="bodySmall">
-                  {o.reference} · {money(o.total)} · {o.status}
-                </Text>
-              ))}
+              {(profile.preferred_products || []).length ? (
+                <>
+                  <SectionHeader title="Produits préférés" />
+                  <Card padded={false}>
+                    {(profile.preferred_products || []).slice(0, 5).map((p) => (
+                      <ListItem key={p.product_id} icon="heart-outline" iconColor={colors.coral} title={p.name} subtitle={`Acheté ${p.times} fois`} />
+                    ))}
+                  </Card>
+                </>
+              ) : null}
 
-              <Text variant="titleSmall" style={styles.section}>Notes privées</Text>
-              {(profile.notes || []).map((n) => (
-                <Text key={n.id} variant="bodySmall">• {n.content}</Text>
-              ))}
-              <TextInput
-                label="Nouvelle note"
-                mode="outlined"
-                value={noteText}
-                onChangeText={setNoteText}
-                style={styles.input}
-              />
-              <Button mode="contained" onPress={submitNote}>Ajouter la note</Button>
+              <SectionHeader title="Historique d’achats" />
+              <Card padded={false}>
+                {(profile.order_history || []).length ? (profile.order_history || []).slice(0, 10).map((o) => (
+                  <ListItem key={`${o.source}-${o.id}`} icon={o.source === 'shop' ? 'web' : 'receipt-text-outline'} title={o.reference} subtitle={formatDate(o.created_at)} right={<Text style={styles.orderTotal}>{formatMoney(o.total)}</Text>} />
+                )) : <EmptyState compact icon="receipt-text-outline" title="Aucun achat" />}
+              </Card>
+
+              <SectionHeader title="Notes privées" />
+              <Card>
+                {(profile.notes || []).map((n) => (
+                  <View key={n.id} style={styles.note}>
+                    <MaterialCommunityIcons name="note-text-outline" size={16} color={colors.textMuted} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.noteText}>{n.content}</Text>
+                      <Text style={styles.noteDate}>{formatDate(n.created_at, true)}</Text>
+                    </View>
+                  </View>
+                ))}
+                <Field label="Nouvelle note" value={note} onChangeText={setNote} multiline />
+                <Button label="Ajouter la note" icon="plus" variant="secondary" onPress={() => void submitNote()} disabled={!note.trim()} />
+              </Card>
+              {profile.birth_date ? <KeyValue label="Anniversaire" value={formatDate(profile.birth_date)} /> : null}
             </ScrollView>
           )}
         </View>
       </Modal>
-    </View>
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  header: { backgroundColor: colors.surface },
-  form: { padding: spacing.md, gap: spacing.sm, backgroundColor: colors.surface },
-  input: { marginBottom: spacing.sm },
-  search: { margin: spacing.md },
-  list: { padding: spacing.md, paddingTop: 0, gap: spacing.sm },
-  card: { marginBottom: spacing.sm },
-  meta: { color: colors.textMuted, marginTop: 4 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
-  empty: { textAlign: 'center', marginTop: 40, color: colors.textMuted },
-  kpiScroll: { maxHeight: 90, marginTop: spacing.sm },
-  kpiRow: { paddingHorizontal: spacing.md, gap: spacing.sm },
-  kpiCard: { minWidth: 110 },
+  list: { padding: spacing.md, paddingBottom: 110, flexGrow: 1 },
+  kpis: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
+  kpi: { flexBasis: '46%', flexGrow: 1, minWidth: 140 },
+  item: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border },
   modal: { flex: 1, backgroundColor: colors.background },
-  modalBody: { padding: spacing.md, gap: spacing.sm, paddingBottom: 40 },
-  section: { marginTop: spacing.md, fontWeight: '700' },
-  reco: { color: colors.primary, marginTop: 4 },
+  modalBody: { padding: spacing.md, width: '100%', maxWidth: 920, alignSelf: 'center' },
+  profileHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: spacing.md },
+  profileName: { ...type.title, color: colors.text },
+  profileMeta: { ...type.small, color: colors.textMuted, marginTop: 2 },
+  badges: { flexDirection: 'row', gap: 6, marginTop: spacing.sm, flexWrap: 'wrap' },
+  contact: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md },
+  orderTotal: { fontSize: 14, fontWeight: '800', color: colors.text },
+  note: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md },
+  noteText: { ...type.body, color: colors.text },
+  noteDate: { ...type.caption, color: colors.textSubtle, fontWeight: '500', marginTop: 2 },
 });

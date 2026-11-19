@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { API_BASE_URL } from '../config/api';
@@ -25,11 +26,19 @@ export const api = axios.create({
   timeout: 20000,
 });
 
+/** Android / iOS : trousseau chiffré. Web / Windows : stockage du navigateur. */
+const useSecureStore = Platform.OS === 'ios' || Platform.OS === 'android';
+
 async function persistValue(key: string, value: string) {
-  try {
-    await SecureStore.setItemAsync(key, value, SECURE_OPTS);
-  } catch {
-    /* SecureStore can fail on some devices; AsyncStorage is the fallback. */
+  if (useSecureStore) {
+    try {
+      await SecureStore.setItemAsync(key, value, SECURE_OPTS);
+      // Nettoie l'ancienne copie non chiffrée (versions précédentes de l'app).
+      await AsyncStorage.removeItem(key).catch(() => undefined);
+      return;
+    } catch {
+      /* Trousseau indisponible (rare) : repli sur AsyncStorage ci-dessous. */
+    }
   }
   try {
     await AsyncStorage.setItem(key, value);
@@ -39,24 +48,31 @@ async function persistValue(key: string, value: string) {
 }
 
 async function readValue(key: string): Promise<string | null> {
-  try {
-    const secure = await SecureStore.getItemAsync(key);
-    if (secure) return secure;
-  } catch {
-    /* ignore */
+  if (useSecureStore) {
+    try {
+      const secure = await SecureStore.getItemAsync(key);
+      if (secure) return secure;
+    } catch {
+      /* ignore */
+    }
   }
   try {
-    return await AsyncStorage.getItem(key);
+    const legacy = await AsyncStorage.getItem(key);
+    // Migration : une session enregistrée en clair est déplacée dans le trousseau.
+    if (legacy && useSecureStore) await persistValue(key, legacy);
+    return legacy;
   } catch {
     return null;
   }
 }
 
 async function deleteValue(key: string) {
-  try {
-    await SecureStore.deleteItemAsync(key);
-  } catch {
-    /* ignore */
+  if (useSecureStore) {
+    try {
+      await SecureStore.deleteItemAsync(key);
+    } catch {
+      /* ignore */
+    }
   }
   try {
     await AsyncStorage.removeItem(key);
@@ -137,9 +153,7 @@ api.interceptors.request.use(async (config) => {
   }
   const method = (config.method || 'get').toLowerCase();
   const url = `${config.baseURL || ''}${config.url || ''}`;
-  const body = config.data && typeof config.data === 'object' ? config.data as Record<string, unknown> : {};
-  const subscriptionCheckout = url.includes('/payments/saspay/checkout/') && !body.sale_id;
-  if (isWriteLocked() && !isAllowedWriteUrl(url, method) && !subscriptionCheckout) {
+  if (isWriteLocked() && !isAllowedWriteUrl(url, method)) {
     notifySubscriptionExpired();
     return Promise.reject(new axios.CanceledError('subscription_expired'));
   }

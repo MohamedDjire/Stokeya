@@ -1,199 +1,214 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { ActivityIndicator, Appbar, Card, Chip, Menu, Text } from 'react-native-paper';
-import AppHeader from '../components/AppHeader';
-import TabPill from '../components/TabPill';
-import { useNavigation } from '@react-navigation/native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import Page, { PageHeader } from '../components/ui/Page';
+import { Badge, Button, Card, Chip, ChipRow, EmptyState, LoadingView, Notice, SearchField, type IconName } from '../components/ui/kit';
 import {
-  fetchShopOrders,
-  SHOP_ORDER_STATUS_COLORS,
+  DELIVERY_LABELS,
+  PAYMENT_METHOD_LABELS,
+  SHOP_ORDER_ACTION,
+  SHOP_ORDER_NEXT,
   SHOP_ORDER_STATUS_LABELS,
   SHOP_ORDER_STATUS_OPTIONS,
+  SHOP_ORDER_TONE,
+  fetchShopOrders,
+  isPickup,
+  isUntreated,
   updateShopOrderStatus,
   type ShopOrder,
 } from '../api/shop';
 import { getApiErrorMessage } from '../api/errors';
 import { fetchSubscription, hasFeature } from '../api/subscription';
-import { colors, spacing } from '../theme/colors';
+import { useOrders } from '../orders/OrdersProvider';
+import { BILLING_TEXT } from '../config/billing';
+import { colors, radius, spacing, type } from '../theme/colors';
+import { formatMoney, formatRelative } from '../utils/format';
+import { success as hapticSuccess } from '../utils/haptics';
+import FadeIn from '../components/ui/FadeIn';
+import type { AppStackParamList } from '../navigation/types';
+
+/** Ordre d'affichage : d'abord ce qui demande une action. */
+const PRIORITY: Record<string, number> = {
+  pending: 0, received: 0, validated: 1, accepted: 1, preparing: 2, ready: 3, delivered: 4, completed: 5, cancelled: 6, refused: 6,
+};
 
 export default function ShopOrdersScreen() {
-  const navigation = useNavigation();
+  const navigation = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
+  const { refresh: refreshPending } = useOrders();
   const [orders, setOrders] = useState<ShopOrder[]>([]);
-  const [statusFilter, setStatusFilter] = useState('');
+  const [filter, setFilter] = useState('');
+  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [savingId, setSavingId] = useState<number | null>(null);
-  const [menuOrderId, setMenuOrderId] = useState<number | null>(null);
-  const [shopAccessible, setShopAccessible] = useState(true);
+  const [accessible, setAccessible] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async (status?: string) => {
     try {
       setOrders(await fetchShopOrders(status ? { status } : undefined));
+      setError(null);
     } catch (err) {
-      Alert.alert('Erreur', getApiErrorMessage(err));
+      setError(getApiErrorMessage(err));
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
+  useEffect(() => { setLoading(true); void load(filter || undefined); }, [filter, load]);
+  // Liste à jour au retour du détail d'une commande.
+  useFocusEffect(useCallback(() => { void load(filter || undefined); }, [filter, load]));
   useEffect(() => {
-    setLoading(true);
-    load(statusFilter || undefined).finally(() => setLoading(false));
-  }, [statusFilter, load]);
-
-  useEffect(() => {
-    fetchSubscription()
-      .then((s) => setShopAccessible(hasFeature(s, 'online_shop')))
-      .catch(() => setShopAccessible(false));
+    fetchSubscription().then((s) => setAccessible(hasFeature(s, 'online_shop'))).catch(() => setAccessible(false));
   }, []);
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    await load(statusFilter || undefined);
-    setRefreshing(false);
-  };
+  const sorted = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return orders
+      .filter((o) => !q || `${o.reference} ${o.customer_name} ${o.customer_phone}`.toLowerCase().includes(q))
+      .sort((a, b) => (PRIORITY[a.status] ?? 9) - (PRIORITY[b.status] ?? 9) || b.id - a.id);
+  }, [orders, search]);
 
-  const changeStatus = async (id: number, status: string) => {
-    if (!shopAccessible) {
-      Alert.alert(
-        'Boutique fermée',
-        'Renouvelez votre abonnement ou passez au pack Business pour consulter et traiter les commandes.',
-      );
+  const pendingCount = orders.filter((o) => isUntreated(o.status)).length;
+  const toPrepare = orders.filter((o) => ['validated', 'accepted', 'preparing'].includes(o.status)).length;
+
+  const open = (order: ShopOrder) => {
+    if (!accessible) {
+      setError('Le détail des commandes est verrouillé tant que la boutique en ligne n’est pas active sur votre pack.');
       return;
     }
-    setMenuOrderId(null);
-    setSavingId(id);
+    navigation.navigate('ShopOrderDetail', { orderId: order.id });
+  };
+
+  const advance = async (order: ShopOrder, status: string) => {
+    setSavingId(order.id);
     try {
-      await updateShopOrderStatus(id, status);
-      await load(statusFilter || undefined);
+      const updated = await updateShopOrderStatus(order.id, status);
+      hapticSuccess();
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, ...updated, customer_name: o.customer_name, customer_phone: o.customer_phone } : o)));
+      void refreshPending();
     } catch (err) {
-      Alert.alert('Erreur', getApiErrorMessage(err));
+      setError(getApiErrorMessage(err));
     } finally {
       setSavingId(null);
     }
   };
 
   return (
-    <View style={styles.container}>
-      <AppHeader>
-        <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <Appbar.Content title="Commandes boutique" subtitle={`${orders.length} commande(s)`} />
-      </AppHeader>
-
-      <View style={styles.filtersBar}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.filtersScroll}
-          contentContainerStyle={styles.filters}
+    <Page
+      scroll={false}
+      header={(
+        <PageHeader
+          title="Commandes en ligne"
+          subtitle={pendingCount ? `${pendingCount} nouvelle${pendingCount > 1 ? 's' : ''} à valider${toPrepare ? ` · ${toPrepare} à préparer` : ''}` : `${orders.length} commande(s)`}
         >
-          <TabPill label="Toutes" selected={!statusFilter} onPress={() => setStatusFilter('')} />
-          {SHOP_ORDER_STATUS_OPTIONS.map(([value, label]) => (
-            <TabPill
-              key={value}
-              label={label}
-              selected={statusFilter === value}
-              onPress={() => setStatusFilter(value)}
-            />
-          ))}
-        </ScrollView>
-      </View>
-
-      {!shopAccessible ? (
-        <Text style={styles.lockBanner}>
-          Vous voyez les notifications, mais le détail des commandes est verrouillé tant que la boutique en ligne n’est pas active.
-        </Text>
+          <SearchField value={search} onChangeText={setSearch} placeholder="Référence, client, téléphone…" />
+          <ChipRow style={{ marginTop: spacing.sm }}>
+            <Chip label="Toutes" selected={!filter} onPress={() => setFilter('')} />
+            {SHOP_ORDER_STATUS_OPTIONS.map(([value, label]) => (
+              <Chip key={value} label={label} selected={filter === value} onPress={() => setFilter(value)} count={value === 'pending' && pendingCount && !filter ? pendingCount : undefined} />
+            ))}
+          </ChipRow>
+        </PageHeader>
+      )}
+    >
+      {!accessible ? (
+        <View style={styles.pad}>
+          <Notice
+            tone="warning"
+            message="Le détail des commandes n’est pas disponible : la boutique en ligne n’est pas incluse dans votre pack actuel."
+            action={BILLING_TEXT.plansLink}
+            onAction={BILLING_TEXT.plansLink ? () => navigation.navigate('Subscription') : undefined}
+          />
+        </View>
       ) : null}
-
-      {loading ? (
-        <ActivityIndicator style={styles.loader} size="large" color={colors.primary} />
-      ) : (
+      {error ? <View style={styles.pad}><Notice tone="error" message={error} /></View> : null}
+      {loading && !orders.length ? <LoadingView label="Chargement des commandes…" /> : (
         <FlatList
-          data={orders}
-          keyExtractor={(item) => item.id.toString()}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
+          data={sorted}
+          keyExtractor={(i) => String(i.id)}
           contentContainerStyle={styles.list}
-          ListEmptyComponent={<Text style={styles.empty}>Aucune commande</Text>}
-          renderItem={({ item }) => (
-            <Card style={styles.card}>
-              <Card.Content>
-                <View style={styles.rowBetween}>
-                  <Text variant="titleMedium">{item.reference}</Text>
-                  <Menu
-                    visible={menuOrderId === item.id}
-                    onDismiss={() => setMenuOrderId(null)}
-                    anchor={
-                      <Chip
-                        compact
-                        disabled={savingId === item.id || !shopAccessible}
-                        icon={savingId === item.id ? 'loading' : undefined}
-                        onPress={() => {
-                          if (!shopAccessible) {
-                            Alert.alert(
-                              'Boutique fermée',
-                              'Renouvelez votre abonnement ou passez au pack Business pour consulter et traiter les commandes.',
-                            );
-                            return;
-                          }
-                          setMenuOrderId(item.id);
-                        }}
-                        style={[styles.statusChip, { backgroundColor: SHOP_ORDER_STATUS_COLORS[item.status] || colors.primary }]}
-                        textStyle={styles.statusChipText}
-                      >
-                        {SHOP_ORDER_STATUS_LABELS[item.status] || item.status}
-                      </Chip>
-                    }
-                  >
-                    {SHOP_ORDER_STATUS_OPTIONS.map(([value, label]) => (
-                      <Menu.Item key={value} title={label} onPress={() => changeStatus(item.id, value)} />
-                    ))}
-                  </Menu>
-                </View>
-                <Text variant="bodyMedium" style={styles.customer}>
-                  {shopAccessible ? `${item.customer_name} · ${item.customer_phone}` : item.customer_name}
-                </Text>
-                <Text variant="bodySmall" style={styles.meta}>
-                  {item.branch_name || 'Boutique'} · {item.items_count} article(s)
-                  {shopAccessible ? ` · ${item.delivery_method === 'delivery' ? 'Livraison' : 'Retrait'}` : ''}
-                </Text>
-                {shopAccessible && item.customer_address ? (
-                  <Text variant="bodySmall" style={styles.meta}>{item.customer_address}</Text>
-                ) : null}
-                {shopAccessible && item.notes ? <Text variant="bodySmall" style={styles.meta}>Note : {item.notes}</Text> : null}
-                <View style={styles.rowBetween}>
-                  <Text variant="bodySmall" style={styles.meta}>
-                    {new Date(item.created_at).toLocaleString('fr-FR')}
-                  </Text>
-                  <Text variant="titleSmall" style={styles.total}>
-                    {Number(item.total || 0).toLocaleString('fr-FR')} XOF
-                  </Text>
-                </View>
-              </Card.Content>
-            </Card>
-          )}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(filter || undefined); }} tintColor={colors.primary} colors={[colors.primary]} />}
+          ItemSeparatorComponent={() => <View style={{ height: spacing.sm + 2 }} />}
+          ListEmptyComponent={<EmptyState icon="cart-outline" title={search ? 'Aucun résultat' : 'Aucune commande'} message={search ? 'Essayez un autre nom ou numéro.' : 'Partagez le lien de votre boutique pour recevoir vos premières commandes.'} />}
+          renderItem={({ item, index }) => {
+            const untreated = isUntreated(item.status);
+            const next = (SHOP_ORDER_NEXT[item.status] || []).find((s) => s !== 'cancelled');
+            const action = next ? SHOP_ORDER_ACTION[next] : null;
+            return (
+              <FadeIn index={index}>
+                <Card
+                  onPress={() => open(item)}
+                  style={[styles.card, untreated && styles.cardNew]}
+                  accessibilityLabel={`${untreated ? 'Nouvelle commande' : 'Commande'} ${item.reference}, ${item.customer_name}, ${formatMoney(item.total)}, ${SHOP_ORDER_STATUS_LABELS[item.status] || item.status}`}
+                  accessibilityHint="Ouvre le détail de la commande"
+                >
+                  {untreated ? <View style={styles.newStripe} /> : null}
+                  <View style={styles.head}>
+                    <View style={[styles.icon, { backgroundColor: untreated ? '#FFEDD5' : colors.secondarySoft }]}>
+                      <MaterialCommunityIcons name={untreated ? 'bell-ring-outline' : 'shopping-outline'} size={22} color={untreated ? colors.coral : colors.secondary} />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.customer} numberOfLines={1}>{item.customer_name}</Text>
+                      <Text style={styles.ref} numberOfLines={1}>{item.reference} · {formatRelative(item.created_at)}</Text>
+                    </View>
+                    <Text style={styles.total}>{formatMoney(item.total)}</Text>
+                  </View>
+                  <View style={styles.metaRow}>
+                    <Badge label={SHOP_ORDER_STATUS_LABELS[item.status] || item.status} tone={SHOP_ORDER_TONE[item.status] || 'neutral'} />
+                    <Meta icon={isPickup(item.delivery_method) ? 'storefront-outline' : 'truck-outline'} text={isPickup(item.delivery_method) ? 'Retrait' : (DELIVERY_LABELS[item.delivery_method || ''] ? 'Livraison' : '—')} />
+                    <Meta icon="package-variant-closed" text={`${item.items_count} art.`} />
+                    {item.payment_method && item.payment_method !== 'cod' ? <Meta icon="cellphone" text={PAYMENT_METHOD_LABELS[item.payment_method] || item.payment_method} /> : null}
+                  </View>
+                  {action && next && accessible ? (
+                    <View style={styles.actions}>
+                      <Button size="sm" variant="ghost" label="Voir le détail" icon="eye-outline" onPress={() => open(item)} />
+                      <Button
+                        size="sm"
+                        variant={untreated ? 'primary' : 'secondary'}
+                        label={action.label}
+                        icon={action.icon as IconName}
+                        onPress={() => void advance(item, next)}
+                        loading={savingId === item.id}
+                        style={{ flex: 1 }}
+                      />
+                    </View>
+                  ) : null}
+                </Card>
+              </FadeIn>
+            );
+          }}
         />
       )}
+    </Page>
+  );
+}
+
+function Meta({ icon, text }: { icon: IconName; text: string }) {
+  return (
+    <View style={styles.meta}>
+      <MaterialCommunityIcons name={icon} size={14} color={colors.textMuted} />
+      <Text style={styles.metaText} numberOfLines={1}>{text}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  header: { backgroundColor: colors.surface },
-  filtersBar: { height: 40, justifyContent: 'center' },
-  filtersScroll: { flexGrow: 0 },
-  filters: { alignItems: 'center', gap: 6, paddingHorizontal: spacing.md, height: 32 },
-  loader: { marginTop: 48 },
-  list: { padding: spacing.md, paddingTop: 0, paddingBottom: spacing.xl },
-  card: { marginBottom: spacing.sm },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm, marginTop: 6 },
-  statusChip: { alignSelf: 'flex-start' },
-  statusChipText: { color: '#FFF', fontWeight: '600' },
-  customer: { marginTop: 4, fontWeight: '600', color: colors.text },
-  meta: { color: colors.textMuted, marginTop: 2 },
-  total: { color: colors.primary, fontWeight: '700' },
-  empty: { textAlign: 'center', color: colors.textMuted, marginTop: 32 },
-  lockBanner: {
-    color: colors.textMuted,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
+  pad: { padding: spacing.md, paddingBottom: 0 },
+  list: { padding: spacing.md, paddingBottom: spacing.xxl, flexGrow: 1 },
+  card: { overflow: 'hidden' },
+  cardNew: { borderColor: '#FDBA74', borderWidth: 1.5, backgroundColor: '#FFFBF5' },
+  newStripe: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, backgroundColor: colors.coral },
+  head: { flexDirection: 'row', alignItems: 'center', gap: spacing.md - 4 },
+  icon: { width: 44, height: 44, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  customer: { ...type.heading, color: colors.text },
+  ref: { ...type.caption, color: colors.textMuted, marginTop: 2 },
+  total: { fontSize: 17, fontWeight: '800', color: colors.text },
+  metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm + 2, marginTop: spacing.md - 4 },
+  meta: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  metaText: { ...type.caption, color: colors.textMuted },
+  actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md - 4, alignItems: 'center' },
 });

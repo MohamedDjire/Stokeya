@@ -1,114 +1,120 @@
 import { useState } from 'react';
-import { Alert, Modal, ScrollView, StyleSheet, View } from 'react-native';
-import { Appbar, Button, Card, Text, TextInput } from 'react-native-paper';
-import AppHeader from '../components/AppHeader';
+import { Image, Modal, StyleSheet, Text, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Page, { PageHeader } from '../components/ui/Page';
+import { Badge, Button, Card, KeyValue, Notice, SearchField } from '../components/ui/kit';
+import BarcodeScanner from '../components/BarcodeScanner';
 import { fetchProductByBarcode } from '../api/products';
 import type { Product } from '../api/auth';
-import BarcodeScanner from '../components/BarcodeScanner';
-import { colors, spacing } from '../theme/colors';
+import { API_BASE_URL } from '../config/api';
+import { colors, radius, spacing, type } from '../theme/colors';
+import { formatMoney, formatNumber } from '../utils/format';
+import { wholesaleTiers } from '../utils/pricing';
+import { error as hapticError } from '../utils/haptics';
+import type { AppStackParamList } from '../navigation/types';
 
+function imageUrl(image: string | null | undefined) {
+  if (!image) return undefined;
+  if (/^(https?:|file:|data:|blob:)/.test(image)) return image;
+  return `${API_BASE_URL.replace(/\/api\/v1\/?$/, '')}${image.startsWith('/') ? '' : '/'}${image}`;
+}
+
+/** Recherche d'un produit par code-barres : caméra, douchette USB / Bluetooth ou saisie. */
 export default function ScanScreen() {
-  const navigation = useNavigation();
+  const navigation = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
+  const insets = useSafeAreaInsets();
   const [code, setCode] = useState('');
   const [product, setProduct] = useState<Product | null>(null);
+  const [notFound, setNotFound] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [showScanner, setShowScanner] = useState(false);
+  const [scanner, setScanner] = useState(false);
 
   const lookup = async (barcode: string) => {
     const trimmed = barcode.trim();
     if (!trimmed) return;
     setLoading(true);
     setProduct(null);
+    setNotFound(null);
     try {
-      const found = await fetchProductByBarcode(trimmed);
-      setProduct(found);
+      setProduct(await fetchProductByBarcode(trimmed));
       setCode(trimmed);
     } catch {
-      Alert.alert('Introuvable', 'Aucun produit pour ce code-barres.');
+      hapticError();
+      setNotFound(trimmed);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleScan = (scanned: string) => {
-    setShowScanner(false);
-    lookup(scanned);
-  };
-
-  const primaryBarcode = product?.barcodes?.find((b) => b.is_primary)?.code
-    || product?.barcodes?.[0]?.code
-    || code;
+  const tiers = product ? wholesaleTiers(product) : [];
+  const img = imageUrl(product?.image);
+  const stock = Number(product?.total_stock || 0);
 
   return (
-    <View style={styles.container}>
-      <AppHeader>
-        <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <Appbar.Content title="Scan code-barres" subtitle="Recherche produit" />
-        <Appbar.Action icon="barcode-scan" onPress={() => setShowScanner(true)} />
-      </AppHeader>
+    <Page header={<PageHeader title="Scanner" subtitle="Retrouver un produit par son code" />}>
+      <View style={styles.hero}>
+        <View style={styles.heroIcon}><MaterialCommunityIcons name="barcode-scan" size={40} color={colors.primary} /></View>
+        <Button label="Scanner avec la caméra" icon="camera" size="lg" onPress={() => setScanner(true)} fullWidth />
+        <Text style={styles.or}>ou saisissez / douchette</Text>
+        <SearchField value={code} onChangeText={setCode} onSubmit={() => void lookup(code)} placeholder="Code-barres ou référence" style={{ alignSelf: 'stretch' }} />
+        <Button label="Rechercher" variant="outline" icon="magnify" onPress={() => void lookup(code)} loading={loading} disabled={!code.trim()} style={{ alignSelf: 'stretch', marginTop: spacing.sm }} />
+      </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
-        <TextInput
-          label="Code-barres (USB / saisie)"
-          mode="outlined"
-          value={code}
-          onChangeText={setCode}
-          onSubmitEditing={() => lookup(code)}
-          autoCapitalize="none"
-          autoFocus
-          style={styles.input}
-          right={<TextInput.Icon icon="magnify" onPress={() => lookup(code)} />}
+      {notFound ? (
+        <Notice
+          tone="warning"
+          title="Produit inconnu"
+          message={`Aucun produit n’a le code ${notFound}. Voulez-vous le créer ?`}
+          action="Créer"
+          onAction={() => navigation.navigate('ProductCreate')}
         />
-        <Text style={styles.hint}>
-          Lecteur USB/Bluetooth : scannez ici — le produit s’affiche automatiquement.
-        </Text>
-        <Button mode="contained" onPress={() => lookup(code)} loading={loading} style={styles.btn}>
-          Rechercher
-        </Button>
-        <Button mode="outlined" icon="camera" onPress={() => setShowScanner(true)} style={styles.btn}>
-          Scanner avec la caméra
-        </Button>
+      ) : null}
 
-        {product && (
-          <Card style={styles.card}>
-            <Card.Content>
-              <Text variant="titleLarge">{product.name}</Text>
-              <Text variant="bodySmall" style={styles.meta}>SKU : {product.sku || '—'}</Text>
-              <Text variant="bodySmall" style={styles.meta}>Code : {primaryBarcode}</Text>
-              <Text variant="bodySmall" style={styles.meta}>
-                Catégorie : {product.category_name || '—'}
-              </Text>
-              <Text variant="titleMedium" style={styles.price}>
-                {Number(product.sale_price).toLocaleString('fr-FR')} XOF
-              </Text>
-              <Text variant="bodySmall" style={styles.meta}>
-                Stock total : {Number(product.total_stock).toLocaleString('fr-FR')}
-              </Text>
-              {product.track_batches && (
-                <Text variant="labelSmall" style={styles.batch}>Suivi par lots activé</Text>
-              )}
-            </Card.Content>
-          </Card>
-        )}
-      </ScrollView>
+      {product ? (
+        <Card style={{ marginTop: spacing.md }}>
+          <View style={styles.productHead}>
+            {img ? <Image source={{ uri: img }} style={styles.image} /> : (
+              <View style={[styles.image, styles.imageEmpty]}><MaterialCommunityIcons name="package-variant" size={30} color={colors.primary} /></View>
+            )}
+            <View style={{ flex: 1 }}>
+              <Text style={styles.name}>{product.name}</Text>
+              <Text style={styles.price}>{formatMoney(product.sale_price)}</Text>
+              <Badge label={stock <= 0 ? 'Rupture' : `${formatNumber(stock)} en stock`} tone={stock <= 0 ? 'error' : stock <= Number(product.min_stock || 0) ? 'warning' : 'success'} style={{ marginTop: 6 }} />
+            </View>
+          </View>
+          <View style={styles.divider} />
+          <KeyValue label="Code-barres" value={product.barcodes?.find((b) => b.is_primary)?.code || product.barcodes?.[0]?.code || code} />
+          <KeyValue label="Référence" value={product.sku || '—'} />
+          <KeyValue label="Catégorie" value={product.category_name || '—'} />
+          {tiers.map((t) => <KeyValue key={t.min_qty} label={`Prix de gros dès ${t.min_qty}`} value={formatMoney(t.unit_price)} color={colors.success} />)}
+          {product.track_batches ? <KeyValue label="Suivi" value="Par lots" /> : null}
+          <Button label="Modifier le produit" icon="pencil-outline" variant="secondary" onPress={() => navigation.navigate('ProductEdit', { productId: product.id })} style={{ marginTop: spacing.md }} />
+        </Card>
+      ) : null}
 
-      <Modal visible={showScanner} animationType="slide">
-        <BarcodeScanner onScan={handleScan} onClose={() => setShowScanner(false)} />
+      <Modal visible={scanner} animationType="slide" onRequestClose={() => setScanner(false)}>
+        <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: '#000' }}>
+          <BarcodeScanner onScan={(c) => { setScanner(false); setCode(c); void lookup(c); }} onClose={() => setScanner(false)} />
+        </View>
       </Modal>
-    </View>
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  header: { backgroundColor: colors.surface },
-  content: { padding: spacing.md },
-  input: { marginBottom: spacing.sm },
-  hint: { color: colors.textMuted, marginBottom: spacing.sm, fontSize: 13 },
-  btn: { marginBottom: spacing.sm },
-  card: { marginTop: spacing.md },
-  meta: { color: colors.textMuted, marginTop: 4 },
-  price: { marginTop: spacing.sm, color: colors.primary, fontWeight: '700' },
-  batch: { marginTop: spacing.sm, color: colors.secondary },
+  hero: {
+    alignItems: 'center', gap: spacing.sm, padding: spacing.lg, borderRadius: radius.xl,
+    backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, marginBottom: spacing.md,
+  },
+  heroIcon: { width: 80, height: 80, borderRadius: 40, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.sm },
+  or: { ...type.small, color: colors.textMuted, marginVertical: spacing.xs },
+  productHead: { flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
+  image: { width: 84, height: 84, borderRadius: radius.md, backgroundColor: colors.secondarySoft },
+  imageEmpty: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primarySoft },
+  name: { ...type.heading, color: colors.text },
+  price: { fontSize: 20, fontWeight: '800', color: colors.primaryDark, marginTop: 2 },
+  divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginVertical: spacing.md },
 });

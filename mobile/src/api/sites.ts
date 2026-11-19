@@ -1,4 +1,5 @@
 import { api } from './client';
+import { appendFile } from './upload';
 import { Share } from 'react-native';
 
 export interface Branch {
@@ -23,6 +24,8 @@ export interface Warehouse {
   locations_count?: number;
 }
 
+export type PaymentTiming = 'on_delivery' | 'before_delivery' | 'both';
+
 export interface OnlineShop {
   id: number;
   slug: string;
@@ -30,16 +33,40 @@ export interface OnlineShop {
   enabled: boolean;
   name: string;
   description: string;
-  whatsapp: string;
-  hours: string;
-  phone: string;
-  show_prices: boolean;
-  show_stock: boolean;
+  logo?: string | null;
+  /** Logo affiché (logo boutique, sinon celui de l'entreprise). */
+  logo_url?: string | null;
+  cover_image?: string | null;
+  /** Flou de la couverture (0 à 20). */
+  cover_blur?: number;
+  /** Assombrissement de la couverture (0 à 90 %). */
+  cover_overlay?: number;
   primary_color: string;
   secondary_color: string;
+  phone: string;
+  whatsapp: string;
+  address?: string;
+  maps_url?: string;
+  hours: string;
+  social_facebook?: string;
+  social_instagram?: string;
+  social_tiktok?: string;
+  terms_of_sale?: string;
+  return_policy?: string;
+  show_prices: boolean;
+  show_stock: boolean;
+  payment_timing?: PaymentTiming;
+  wave_number?: string;
+  orange_money_number?: string;
+  accept_cod?: boolean;
+  accept_wave?: boolean;
+  accept_orange_money?: boolean;
+  fulfillment_branch?: number;
+  fulfillment_branch_name: string;
+  company_name?: string;
   shop_url: string;
   short_url: string;
-  fulfillment_branch_name: string;
+  feature_available?: boolean;
 }
 
 export async function fetchBranches(): Promise<Branch[]> {
@@ -81,12 +108,42 @@ export async function fetchOnlineShop(): Promise<OnlineShop> {
   return data;
 }
 
-export async function updateOnlineShop(payload: Partial<OnlineShop>): Promise<OnlineShop> {
-  const { data } = await api.patch('/online-shop/', payload);
+export async function updateOnlineShop(payload: Partial<OnlineShop> | FormData): Promise<OnlineShop> {
+  const isForm = typeof FormData !== 'undefined' && payload instanceof FormData;
+  const { data } = await api.patch(
+    '/online-shop/',
+    payload,
+    isForm ? { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 } : undefined,
+  );
   return data;
 }
 
+/** Envoie le logo ou la photo de couverture choisie dans la galerie. */
+export async function uploadOnlineShopImage(
+  field: 'logo' | 'cover_image',
+  image: { uri: string; mimeType?: string; name?: string; file?: Blob },
+): Promise<OnlineShop> {
+  const form = new FormData();
+  const fallback = field === 'logo' ? 'logo.png' : 'couverture.jpg';
+  await appendFile(form, field, {
+    uri: image.uri,
+    name: image.name || fallback,
+    type: image.mimeType || 'image/jpeg',
+    webFile: image.file,
+  });
+  return updateOnlineShop(form);
+}
+
+export async function removeOnlineShopImage(field: 'logo' | 'cover_image'): Promise<OnlineShop> {
+  return updateOnlineShop({ [field]: null } as Partial<OnlineShop>);
+}
+
+/** Lien public complet de la boutique. */
+export function shopPublicLink(shop: OnlineShop, origin = 'https://stokeya.com') {
+  return shop.shop_url?.startsWith('http') ? shop.shop_url : `${origin}${shop.shop_url || ''}`;
+}
+
 export async function shareShopLink(shop: OnlineShop, origin = 'https://stokeya.com') {
-  const link = shop.shop_url?.startsWith('http') ? shop.shop_url : `${origin}${shop.shop_url}`;
+  const link = shopPublicLink(shop, origin);
   await Share.share({ message: `Découvrez notre boutique : ${link}` });
 }

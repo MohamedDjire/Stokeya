@@ -1,150 +1,150 @@
-import { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, View } from 'react-native';
-import { Appbar, Button, Card, Searchbar, Text } from 'react-native-paper';
-import AppHeader from '../components/AppHeader';
-import { useNavigation } from '@react-navigation/native';
+import { useEffect, useMemo, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import Page, { PageHeader } from '../components/ui/Page';
+import { Badge, Button, Card, EmptyState, ListItem, LoadingView, Notice, SearchField, SectionHeader, StatTile } from '../components/ui/kit';
+import ProductPicker from '../components/ProductPicker';
 import { fetchProducts, type Product } from '../api/auth';
 import { fetchProductTraceability, type ProductTraceability } from '../api/products';
 import { MOVEMENT_LABELS } from '../api/stock';
-import { colors, spacing } from '../theme/colors';
+import { getApiErrorMessage } from '../api/errors';
+import { colors, radius, spacing, type } from '../theme/colors';
+import { formatDate, formatNumber } from '../utils/format';
 
+/** Où se trouve un produit, dans quels lots, et tout ce qui lui est arrivé. */
 export default function TraceabilityScreen() {
-  const navigation = useNavigation();
   const [products, setProducts] = useState<Product[]>([]);
-  const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [product, setProduct] = useState<Product | null>(null);
   const [trace, setTrace] = useState<ProductTraceability | null>(null);
   const [loading, setLoading] = useState(false);
+  const [picker, setPicker] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
 
-  useEffect(() => {
-    fetchProducts().then(setProducts);
-  }, []);
+  useEffect(() => { fetchProducts().then(setProducts).catch(() => undefined); }, []);
 
-  const filtered = products.filter((p) => {
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
-  });
-
-  const loadTrace = async (productId: number) => {
-    setSelectedId(productId);
+  const select = async (p: Product) => {
+    setProduct(p);
     setLoading(true);
     setTrace(null);
+    setError(null);
     try {
-      setTrace(await fetchProductTraceability(productId));
-    } catch {
-      Alert.alert('Erreur', 'Traçabilité indisponible.');
+      setTrace(await fetchProductTraceability(p.id));
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Traçabilité indisponible.'));
     } finally {
       setLoading(false);
     }
   };
 
+  const totalQty = trace?.stock_levels.reduce((s, l) => s + Number(l.quantity || 0), 0) ?? 0;
+  const movements = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    const list = trace?.movements || [];
+    return q ? list.filter((m) => `${m.reference} ${m.warehouse_name} ${m.notes} ${MOVEMENT_LABELS[m.movement_type] || ''}`.toLowerCase().includes(q)) : list;
+  }, [trace, filter]);
+
   return (
-    <View style={styles.container}>
-      <AppHeader>
-        <Appbar.BackAction onPress={() => navigation.goBack()} />
-        <Appbar.Content title="Traçabilité" subtitle="Niveaux, lots et mouvements" />
-      </AppHeader>
+    <Page header={<PageHeader title="Traçabilité" subtitle="Emplacements, lots et historique" />}>
+      <Card onPress={() => setPicker(true)} accessibilityLabel={product ? `Produit : ${product.name}. Changer` : 'Choisir un produit'}>
+        <ListItem
+          icon={product ? 'package-variant-closed' : 'magnify'}
+          title={product ? product.name : 'Choisir un produit'}
+          subtitle={product ? (product.sku || 'Sans référence') : 'Recherche ou scan du code-barres'}
+          style={{ paddingHorizontal: 0, paddingVertical: 0, minHeight: 48 }}
+          chevron
+        />
+      </Card>
 
-      <Searchbar placeholder="Rechercher un produit..." value={search} onChangeText={setSearch} style={styles.search} />
+      {error ? <View style={{ marginTop: spacing.md }}><Notice tone="error" message={error} /></View> : null}
+      {loading ? <LoadingView /> : null}
 
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text variant="titleSmall" style={styles.section}>Produits</Text>
-        {filtered.slice(0, 20).map((p) => (
-          <Card
-            key={p.id}
-            style={[styles.card, selectedId === p.id && styles.selected]}
-            onPress={() => loadTrace(p.id)}
-          >
-            <Card.Content>
-              <Text variant="titleSmall">{p.name}</Text>
-              <Text variant="bodySmall" style={styles.meta}>{p.sku || '—'}</Text>
-            </Card.Content>
-          </Card>
-        ))}
+      {!product && !loading ? (
+        <EmptyState icon="timeline-text-outline" title="Suivez un produit de bout en bout" message="Stock par entrepôt, numéros de lot, dates d’expiration et chaque mouvement avec son auteur." action="Choisir un produit" onAction={() => setPicker(true)} />
+      ) : null}
 
-        {loading && <Text style={styles.meta}>Chargement...</Text>}
+      {trace ? (
+        <>
+          <View style={styles.kpis}>
+            <StatTile label="Stock total" value={formatNumber(totalQty)} icon="cube-outline" style={styles.kpi} />
+            <StatTile label="Emplacements" value={formatNumber(trace.stock_levels.length)} icon="warehouse" color={colors.secondary} style={styles.kpi} />
+            <StatTile label="Lots" value={formatNumber(trace.batches.length)} icon="barcode" color={colors.accent} style={styles.kpi} />
+          </View>
 
-        {trace && (
-          <>
-            <Text variant="titleMedium" style={styles.section}>
-              {trace.product.name}
-            </Text>
+          <SectionHeader title="Stock par entrepôt" />
+          <View style={styles.group}>
+            {trace.stock_levels.length ? trace.stock_levels.map((l, i) => (
+              <View key={l.warehouse_id}>
+                {i > 0 ? <View style={styles.sep} /> : null}
+                <ListItem icon="warehouse" iconColor={colors.secondary} title={l.warehouse_name} subtitle={l.branch_name} right={<Text style={styles.qty}>{formatNumber(l.quantity)}</Text>} />
+              </View>
+            )) : <EmptyState compact icon="warehouse" title="Aucun stock enregistré" />}
+          </View>
 
-            <Text variant="titleSmall" style={styles.section}>Niveaux de stock</Text>
-            {trace.stock_levels.length === 0 ? (
-              <Text style={styles.meta}>Aucun niveau enregistré</Text>
-            ) : (
-              trace.stock_levels.map((level) => (
-                <Card key={level.warehouse_id} style={styles.card}>
-                  <Card.Content>
-                    <Text variant="titleSmall">{level.warehouse_name}</Text>
-                    <Text variant="bodySmall" style={styles.meta}>
-                      {level.branch_name} · Qté {Number(level.quantity).toLocaleString('fr-FR')}
-                    </Text>
-                  </Card.Content>
-                </Card>
-              ))
-            )}
+          {trace.batches.length ? (
+            <>
+              <SectionHeader title="Lots" />
+              <View style={styles.group}>
+                {trace.batches.map((b, i) => {
+                  const expired = b.expiry_date && new Date(b.expiry_date) < new Date();
+                  return (
+                    <View key={b.id}>
+                      {i > 0 ? <View style={styles.sep} /> : null}
+                      <ListItem
+                        icon="barcode"
+                        iconColor={colors.accent}
+                        title={`Lot ${b.batch_number}`}
+                        subtitle={`Quantité : ${formatNumber(b.quantity)}`}
+                        right={b.expiry_date ? <Badge label={`${expired ? 'Expiré' : 'Exp.'} ${formatDate(b.expiry_date)}`} tone={expired ? 'error' : 'neutral'} /> : undefined}
+                      />
+                    </View>
+                  );
+                })}
+              </View>
+            </>
+          ) : null}
 
-            <Text variant="titleSmall" style={styles.section}>Lots</Text>
-            {trace.batches.length === 0 ? (
-              <Text style={styles.meta}>Aucun lot</Text>
-            ) : (
-              trace.batches.map((batch) => (
-                <Card key={batch.id} style={styles.card}>
-                  <Card.Content>
-                    <Text variant="titleSmall">{batch.batch_number}</Text>
-                    <Text variant="bodySmall" style={styles.meta}>
-                      Qté {Number(batch.quantity).toLocaleString('fr-FR')}
-                      {batch.expiry_date ? ` · Exp. ${batch.expiry_date}` : ''}
-                    </Text>
-                  </Card.Content>
-                </Card>
-              ))
-            )}
+          <SectionHeader title={`Mouvements (${trace.movements.length})`} />
+          {trace.movements.length > 6 ? <SearchField value={filter} onChangeText={setFilter} placeholder="Filtrer (référence, entrepôt…)" style={{ marginBottom: spacing.sm }} /> : null}
+          <View style={styles.timeline}>
+            {movements.length ? movements.slice(0, 50).map((m) => {
+              const qty = Number(m.quantity);
+              const incoming = ['in', 'purchase', 'return'].includes(m.movement_type) || (m.movement_type === 'adjustment' && qty > 0);
+              return (
+                <View key={m.id} style={styles.event} accessible accessibilityLabel={`${MOVEMENT_LABELS[m.movement_type] || m.movement_type}, ${formatNumber(Math.abs(qty))}, ${m.warehouse_name}, ${formatDate(m.created_at, true)}`}>
+                  <View style={[styles.dot, { backgroundColor: incoming ? colors.success : colors.error }]} />
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.eventHead}>
+                      <Text style={styles.eventTitle}>{MOVEMENT_LABELS[m.movement_type] || m.movement_type}</Text>
+                      <Text style={[styles.eventQty, { color: incoming ? colors.success : colors.error }]}>{incoming ? '+' : '−'}{formatNumber(Math.abs(qty))}</Text>
+                    </View>
+                    <Text style={styles.eventMeta}>{[m.warehouse_name, m.reference || m.notes].filter(Boolean).join(' · ')}</Text>
+                    <Text style={styles.eventDate}>{formatDate(m.created_at, true)}{m.created_by ? ` · ${m.created_by}` : ''}</Text>
+                  </View>
+                </View>
+              );
+            }) : <EmptyState compact icon="swap-vertical" title="Aucun mouvement" />}
+          </View>
+          <Button label="Changer de produit" icon="swap-horizontal" variant="outline" onPress={() => setPicker(true)} style={{ marginTop: spacing.lg }} />
+        </>
+      ) : null}
 
-            <Text variant="titleSmall" style={styles.section}>Mouvements récents</Text>
-            {trace.movements.length === 0 ? (
-              <Text style={styles.meta}>Aucun mouvement</Text>
-            ) : (
-              trace.movements.slice(0, 15).map((m) => (
-                <Card key={m.id} style={styles.card}>
-                  <Card.Content>
-                    <Text variant="titleSmall">
-                      {MOVEMENT_LABELS[m.movement_type] || m.movement_type} — {Number(m.quantity).toLocaleString('fr-FR')}
-                    </Text>
-                    <Text variant="bodySmall" style={styles.meta}>
-                      {m.warehouse_name} · {m.reference || '—'}
-                    </Text>
-                    <Text variant="labelSmall" style={styles.meta}>
-                      {m.created_by || '—'} · {new Date(m.created_at).toLocaleString('fr-FR')}
-                    </Text>
-                  </Card.Content>
-                </Card>
-              ))
-            )}
-          </>
-        )}
-
-        {!trace && !loading && selectedId === null && (
-          <Button mode="outlined" disabled style={styles.hintBtn}>
-            Sélectionnez un produit ci-dessus
-          </Button>
-        )}
-      </ScrollView>
-    </View>
+      <ProductPicker visible={picker} products={products} onSelect={(p) => void select(p)} onDismiss={() => setPicker(false)} />
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  header: { backgroundColor: colors.surface },
-  search: { margin: spacing.md },
-  content: { padding: spacing.md, paddingTop: 0, paddingBottom: spacing.xl },
-  section: { fontWeight: '600', marginTop: spacing.md, marginBottom: spacing.sm, color: colors.text },
-  card: { marginBottom: spacing.sm },
-  selected: { borderColor: colors.primary, borderWidth: 1 },
-  meta: { color: colors.textMuted, marginTop: 2 },
-  hintBtn: { marginTop: spacing.lg },
+  kpis: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md },
+  kpi: { flexBasis: '30%', flexGrow: 1, minWidth: 100 },
+  group: { borderRadius: radius.lg, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  sep: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 72 },
+  qty: { fontSize: 17, fontWeight: '800', color: colors.text },
+  timeline: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: spacing.md },
+  event: { flexDirection: 'row', gap: spacing.md, paddingBottom: spacing.md, marginBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  dot: { width: 12, height: 12, borderRadius: 6, marginTop: 5 },
+  eventHead: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm },
+  eventTitle: { ...type.bodyStrong, color: colors.text },
+  eventQty: { fontSize: 15, fontWeight: '800' },
+  eventMeta: { ...type.small, color: colors.textMuted, marginTop: 2 },
+  eventDate: { ...type.caption, color: colors.textSubtle, fontWeight: '500', marginTop: 2 },
 });

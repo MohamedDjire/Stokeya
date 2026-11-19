@@ -1,98 +1,99 @@
 import { useMemo, useState } from 'react';
-import { FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
-import { Searchbar, Text } from 'react-native-paper';
+import { FlatList, Modal, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Product } from '../api/auth';
-import { colors, radius, spacing } from '../theme/colors';
+import { API_BASE_URL } from '../config/api';
+import { PageHeader } from './ui/Page';
+import { EmptyState, ListItem, SearchField } from './ui/kit';
+import BarcodeScanner from './BarcodeScanner';
+import { colors, spacing } from '../theme/colors';
+import { formatMoney, formatNumber } from '../utils/format';
 
+function imageUrl(image: string | null | undefined) {
+  if (!image) return undefined;
+  if (/^(https?:|file:|data:|blob:)/.test(image)) return image;
+  return `${API_BASE_URL.replace(/\/api\/v1\/?$/, '')}${image.startsWith('/') ? '' : '/'}${image}`;
+}
+
+/** Sélecteur de produit plein écran : recherche (nom, référence, code-barres) ou scan. */
 export default function ProductPicker({
-  visible,
-  products,
-  onSelect,
-  onDismiss,
+  visible, products, onSelect, onDismiss, title = 'Choisir un produit',
 }: {
   visible: boolean;
   products: Product[];
   onSelect: (product: Product) => void;
   onDismiss: () => void;
+  title?: string;
 }) {
+  const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
+  const [scan, setScan] = useState(false);
 
   const options = useMemo(() => {
     const q = query.trim().toLowerCase();
     const sorted = [...products].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
     if (!q) return sorted;
-    return sorted.filter((p) =>
-      p.name.toLowerCase().includes(q)
+    return sorted.filter((p) => p.name.toLowerCase().includes(q)
       || (p.sku || '').toLowerCase().includes(q)
-      || (p.barcodes || []).some((b) => (b.code || '').toLowerCase().includes(q)),
-    );
+      || (p.barcodes || []).some((b) => (b.code || '').toLowerCase().includes(q)));
   }, [products, query]);
 
+  const pick = (p: Product) => {
+    onSelect(p);
+    setQuery('');
+    onDismiss();
+  };
+
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onDismiss}>
-      <View style={styles.wrap}>
-        <View style={styles.header}>
-          <Text variant="titleLarge" style={styles.title}>Choisir un produit</Text>
-          <Pressable onPress={onDismiss} hitSlop={12}>
-            <Text style={styles.close}>Fermer</Text>
-          </Pressable>
+    <Modal visible={visible} animationType="slide" onRequestClose={onDismiss} presentationStyle="fullScreen">
+      {scan ? (
+        <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: '#000' }}>
+          <BarcodeScanner
+            onClose={() => setScan(false)}
+            onScan={(code) => {
+              setScan(false);
+              const found = products.find((p) => p.barcodes?.some((b) => b.code === code) || p.sku === code);
+              if (found) pick(found);
+              else setQuery(code);
+            }}
+          />
         </View>
-        <Searchbar
-          placeholder="Nom, SKU ou code-barres…"
-          value={query}
-          onChangeText={setQuery}
-          autoFocus
-          style={styles.search}
-        />
-        <FlatList
-          data={options}
-          keyExtractor={(item) => String(item.id)}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.list}
-          ListEmptyComponent={<Text style={styles.empty}>Aucun produit</Text>}
-          renderItem={({ item }) => (
-            <Pressable
-              style={styles.row}
-              onPress={() => {
-                onSelect(item);
-                setQuery('');
-                onDismiss();
-              }}
-            >
-              <Text variant="titleSmall" style={styles.name}>{item.name}</Text>
-              <Text variant="bodySmall" style={styles.meta}>
-                {item.sku ? `SKU ${item.sku}` : 'Sans SKU'}
-              </Text>
-            </Pressable>
-          )}
-        />
-      </View>
+      ) : (
+        <View style={styles.page}>
+          <PageHeader
+            title={title}
+            subtitle={`${formatNumber(products.length)} produits`}
+            back
+            onBack={onDismiss}
+            actions={[{ icon: 'barcode-scan', label: 'Scanner le code-barres', onPress: () => setScan(true) }]}
+          >
+            <SearchField value={query} onChangeText={setQuery} placeholder="Nom, référence ou code-barres" autoFocus />
+          </PageHeader>
+          <FlatList
+            data={options}
+            keyExtractor={(item) => String(item.id)}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingBottom: insets.bottom + spacing.xl, flexGrow: 1 }}
+            ItemSeparatorComponent={() => <View style={styles.sep} />}
+            ListEmptyComponent={<EmptyState icon="magnify" title="Aucun produit" message="Vérifiez l’orthographe ou scannez le code-barres." />}
+            renderItem={({ item }) => (
+              <ListItem
+                image={imageUrl(item.image)}
+                icon={item.image ? undefined : 'package-variant'}
+                title={item.name}
+                subtitle={[item.sku, formatMoney(item.sale_price)].filter(Boolean).join(' · ')}
+                meta={item.total_stock != null ? `Stock : ${formatNumber(item.total_stock)}` : undefined}
+                onPress={() => pick(item)}
+              />
+            )}
+          />
+        </View>
+      )}
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { flex: 1, backgroundColor: colors.background, paddingTop: 48 },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  title: { fontWeight: '800', color: colors.secondary },
-  close: { color: colors.primary, fontWeight: '700' },
-  search: { marginHorizontal: spacing.md, marginBottom: spacing.sm },
-  list: { paddingHorizontal: spacing.md, paddingBottom: 40 },
-  row: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  name: { fontWeight: '700', color: colors.text },
-  meta: { color: colors.textMuted, marginTop: 2 },
-  empty: { textAlign: 'center', color: colors.textMuted, marginTop: 32 },
+  page: { flex: 1, backgroundColor: colors.surface },
+  sep: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 80 },
 });

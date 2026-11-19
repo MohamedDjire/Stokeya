@@ -1,21 +1,26 @@
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet } from 'react-native';
-import { Button, Dialog, Divider, HelperText, Menu, Portal, Text, TextInput } from 'react-native-paper';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { EXIT_REASONS, stockEntry, stockExit, type WarehouseItem } from '../api/stock';
 import type { Product } from '../api/auth';
 import { fetchSuppliers, type Supplier } from '../api/suppliers';
 import { getApiErrorMessage } from '../api/errors';
 import ProductPicker from './ProductPicker';
+import Sheet from './ui/Sheet';
+import PickerField from './ui/PickerField';
+import { Button, Chip, ChipRow, Notice } from './ui/kit';
+import { Field, FormSection, Row } from './ui/forms';
+import { TOUCH, colors, radius, spacing, type } from '../theme/colors';
+import { formatNumber } from '../utils/format';
+import { success as hapticSuccess, tap } from '../utils/haptics';
 
 const emptyForm = {
-  product_id: 0,
-  product_name: '',
+  product: null as Product | null,
   warehouse_id: 0,
   quantity: '1',
   notes: '',
   reference: '',
   supplier_id: 0,
-  supplier_name: '',
   cost_price: '',
   invoice_number: '',
   batch_number: '',
@@ -23,15 +28,9 @@ const emptyForm = {
   reason: '',
 };
 
+/** Entrée ou sortie de stock : produit + quantité + entrepôt, options avancées repliées. */
 export default function StockEntryExitDialog({
-  visible,
-  mode,
-  warehouses,
-  products,
-  defaultWarehouse,
-  defaultProductId,
-  onDismiss,
-  onDone,
+  visible, mode, warehouses, products, defaultWarehouse, defaultProductId, onDismiss, onDone,
 }: {
   visible: boolean;
   mode: 'entry' | 'exit';
@@ -40,50 +39,40 @@ export default function StockEntryExitDialog({
   defaultWarehouse: WarehouseItem | null;
   defaultProductId?: number;
   onDismiss: () => void;
-  onDone: () => void;
+  onDone: (message: string) => void;
 }) {
   const [form, setForm] = useState(emptyForm);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [warehouseMenu, setWarehouseMenu] = useState(false);
-  const [supplierMenu, setSupplierMenu] = useState(false);
-  const [reasonMenu, setReasonMenu] = useState(false);
-  const [showMore, setShowMore] = useState(false);
+  const isEntry = mode === 'entry';
 
   useEffect(() => {
-    if (visible) {
-      const selected = products.find((p) => p.id === defaultProductId);
-      setForm({
-        ...emptyForm,
-        warehouse_id: defaultWarehouse?.id || 0,
-        product_id: selected?.id || 0,
-        product_name: selected?.name || '',
-      });
-      setError(null);
-      setShowMore(false);
-      if (mode === 'entry') {
-        fetchSuppliers().then(setSuppliers).catch(() => setSuppliers([]));
-      }
-    }
-  }, [visible, mode, defaultWarehouse, defaultProductId, products]);
+    if (!visible) return;
+    setForm({
+      ...emptyForm,
+      warehouse_id: defaultWarehouse?.id || warehouses[0]?.id || 0,
+      product: products.find((p) => p.id === defaultProductId) || null,
+    });
+    setError(null);
+    if (isEntry) fetchSuppliers().then(setSuppliers).catch(() => setSuppliers([]));
+  }, [visible, mode, defaultWarehouse, defaultProductId, products, warehouses, isEntry]);
+
+  const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const qty = Number(form.quantity || 0);
 
   const submit = async () => {
     setError(null);
-    if (!form.warehouse_id || !form.product_id || !form.quantity) {
-      setError('Entrepôt, produit et quantité sont obligatoires.');
-      return;
-    }
-    if (mode === 'exit' && !form.reason) {
-      setError('Le motif de sortie est obligatoire.');
-      return;
-    }
+    if (!form.product) return setError('Choisissez un produit.');
+    if (!form.warehouse_id) return setError('Choisissez un entrepôt.');
+    if (!qty || qty <= 0) return setError('Indiquez une quantité supérieure à 0.');
+    if (!isEntry && !form.reason) return setError('Choisissez le motif de la sortie.');
     setSaving(true);
     try {
-      if (mode === 'entry') {
+      if (isEntry) {
         await stockEntry({
-          product_id: form.product_id,
+          product_id: form.product.id,
           warehouse_id: form.warehouse_id,
           quantity: form.quantity,
           notes: form.notes || undefined,
@@ -96,7 +85,7 @@ export default function StockEntryExitDialog({
         });
       } else {
         await stockExit({
-          product_id: form.product_id,
+          product_id: form.product.id,
           warehouse_id: form.warehouse_id,
           quantity: form.quantity,
           reason: form.reason,
@@ -104,7 +93,8 @@ export default function StockEntryExitDialog({
           reference: form.reference || undefined,
         });
       }
-      onDone();
+      hapticSuccess();
+      onDone(`${formatNumber(qty)} × « ${form.product.name} » ${isEntry ? 'ajouté(s) au stock' : 'retiré(s) du stock'}.`);
     } catch (err) {
       setError(getApiErrorMessage(err));
     } finally {
@@ -112,171 +102,144 @@ export default function StockEntryExitDialog({
     }
   };
 
-  const reasonLabel = EXIT_REASONS.find((r) => r.value === form.reason)?.label || '';
-  const isEntry = mode === 'entry';
+  const stepQty = (d: number) => { tap(); set('quantity', String(Math.max(1, qty + d))); };
 
   return (
-    <Portal>
-      <Dialog visible={visible} onDismiss={onDismiss} style={styles.dialog}>
-        <Dialog.Title>{isEntry ? 'Ajouter du stock' : 'Retirer du stock'}</Dialog.Title>
-        <Dialog.ScrollArea>
-          <ScrollView contentContainerStyle={styles.content}>
-            <Text variant="bodySmall" style={styles.intro}>
-              {isEntry
-                ? 'Choisissez le produit, l’entrepôt et la quantité à ajouter.'
-                : 'Indiquez le produit, la quantité et le motif du retrait.'}
-            </Text>
-            {error && <HelperText type="error" visible>{error}</HelperText>}
-
+    <>
+      <Sheet
+        visible={visible && !pickerOpen}
+        title={isEntry ? 'Entrée de stock' : 'Sortie de stock'}
+        subtitle={isEntry ? 'Réception, retour, correction…' : 'Perte, casse, usage interne…'}
+        onClose={onDismiss}
+        footer={(
+          <>
+            <Button label="Annuler" variant="outline" onPress={onDismiss} />
             <Button
-              mode="outlined"
-              icon="magnify"
-              onPress={() => setPickerOpen(true)}
-              style={styles.input}
-              contentStyle={styles.productBtn}
-            >
-              {form.product_name || 'Choisir un produit'}
-            </Button>
-
-            <Menu
-              visible={warehouseMenu}
-              onDismiss={() => setWarehouseMenu(false)}
-              anchor={
-                <TextInput
-                  label="Entrepôt"
-                  mode="outlined"
-                  value={warehouses.find((w) => w.id === form.warehouse_id)?.name || ''}
-                  editable={false}
-                  right={<TextInput.Icon icon="menu-down" onPress={() => setWarehouseMenu(true)} />}
-                  onPressIn={() => setWarehouseMenu(true)}
-                  style={styles.input}
-                />
-              }
-            >
-              {warehouses.map((w) => (
-                <Menu.Item
-                  key={w.id}
-                  title={`${w.name} (${w.branch_name})`}
-                  onPress={() => { setForm((f) => ({ ...f, warehouse_id: w.id })); setWarehouseMenu(false); }}
-                />
-              ))}
-            </Menu>
-
-            <TextInput
-              label="Quantité"
-              mode="outlined"
-              keyboardType="decimal-pad"
-              value={form.quantity}
-              onChangeText={(v) => setForm((f) => ({ ...f, quantity: v }))}
-              style={styles.input}
+              label={isEntry ? `Ajouter ${qty > 0 ? formatNumber(qty) : ''}` : `Retirer ${qty > 0 ? formatNumber(qty) : ''}`}
+              icon={isEntry ? 'tray-arrow-down' : 'tray-arrow-up'}
+              variant={isEntry ? 'primary' : 'dark'}
+              onPress={() => void submit()}
+              loading={saving}
+              style={{ flex: 1 }}
             />
+          </>
+        )}
+      >
+        {error ? <View style={{ marginBottom: spacing.md }}><Notice tone="error" message={error} /></View> : null}
 
-            {!isEntry && (
-              <Menu
-                visible={reasonMenu}
-                onDismiss={() => setReasonMenu(false)}
-                anchor={
-                  <TextInput
-                    label="Motif"
-                    mode="outlined"
-                    value={reasonLabel}
-                    editable={false}
-                    right={<TextInput.Icon icon="menu-down" onPress={() => setReasonMenu(true)} />}
-                    onPressIn={() => setReasonMenu(true)}
-                    style={styles.input}
-                  />
-                }
-              >
-                {EXIT_REASONS.map((r) => (
-                  <Menu.Item
-                    key={r.value}
-                    title={r.label}
-                    onPress={() => { setForm((f) => ({ ...f, reason: r.value })); setReasonMenu(false); }}
-                  />
-                ))}
-              </Menu>
-            )}
+        <Pressable
+          onPress={() => setPickerOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={form.product ? `Produit : ${form.product.name}. Changer` : 'Choisir un produit'}
+          style={({ pressed }) => [styles.product, pressed && { opacity: 0.8 }]}
+        >
+          <View style={styles.productIcon}>
+            <MaterialCommunityIcons name={form.product ? 'package-variant-closed' : 'magnify'} size={22} color={colors.primary} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.productLabel}>Produit</Text>
+            <Text style={[styles.productName, !form.product && { color: colors.textSubtle }]} numberOfLines={1}>
+              {form.product ? form.product.name : 'Rechercher ou scanner…'}
+            </Text>
+            {form.product ? <Text style={styles.productMeta}>Stock total : {formatNumber(form.product.total_stock)}</Text> : null}
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={22} color={colors.textMuted} />
+        </Pressable>
 
-            <Button compact mode="text" onPress={() => setShowMore((v) => !v)} style={styles.more}>
-              {showMore ? 'Masquer les options' : 'Plus d’options (fournisseur, lot…)'}
-            </Button>
+        <Text style={styles.label}>Quantité</Text>
+        <View style={styles.qtyRow}>
+          <Pressable onPress={() => stepQty(-1)} accessibilityRole="button" accessibilityLabel="Moins un" style={styles.qtyBtn}>
+            <MaterialCommunityIcons name="minus" size={22} color={colors.text} />
+          </Pressable>
+          <Field
+            label=""
+            value={form.quantity}
+            onChangeText={(v) => set('quantity', v.replace(',', '.').replace(/[^0-9.]/g, ''))}
+            keyboardType="decimal-pad"
+            selectTextOnFocus
+            containerStyle={{ flex: 1, marginBottom: 0 }}
+            style={styles.qtyInput}
+            accessibilityLabel="Quantité"
+          />
+          <Pressable onPress={() => stepQty(1)} accessibilityRole="button" accessibilityLabel="Plus un" style={styles.qtyBtn}>
+            <MaterialCommunityIcons name="plus" size={22} color={colors.text} />
+          </Pressable>
+        </View>
+        <ChipRow style={{ marginBottom: spacing.md }}>
+          {[5, 10, 12, 24, 50, 100].map((n) => <Chip key={n} label={`${n}`} selected={qty === n} onPress={() => set('quantity', String(n))} />)}
+        </ChipRow>
 
-            {showMore && (
-              <>
-                {isEntry && (
-                  <>
-                    <Divider style={styles.divider} />
-                    <Menu
-                      visible={supplierMenu}
-                      onDismiss={() => setSupplierMenu(false)}
-                      anchor={
-                        <TextInput
-                          label="Fournisseur (optionnel)"
-                          mode="outlined"
-                          value={form.supplier_name}
-                          editable={false}
-                          right={<TextInput.Icon icon="menu-down" onPress={() => setSupplierMenu(true)} />}
-                          onPressIn={() => setSupplierMenu(true)}
-                          style={styles.input}
-                        />
-                      }
-                    >
-                      <Menu.Item title="—" onPress={() => { setForm((f) => ({ ...f, supplier_id: 0, supplier_name: '' })); setSupplierMenu(false); }} />
-                      {suppliers.map((s) => (
-                        <Menu.Item
-                          key={s.id}
-                          title={s.name}
-                          onPress={() => { setForm((f) => ({ ...f, supplier_id: s.id, supplier_name: s.name })); setSupplierMenu(false); }}
-                        />
-                      ))}
-                    </Menu>
-                    <TextInput label="Prix d'achat" mode="outlined" keyboardType="decimal-pad" value={form.cost_price}
-                      onChangeText={(v) => setForm((f) => ({ ...f, cost_price: v }))} style={styles.input} />
-                    <TextInput label="N° facture" mode="outlined" value={form.invoice_number}
-                      onChangeText={(v) => setForm((f) => ({ ...f, invoice_number: v }))} style={styles.input} />
-                    <TextInput label="N° lot" mode="outlined" value={form.batch_number}
-                      onChangeText={(v) => setForm((f) => ({ ...f, batch_number: v }))} style={styles.input} />
-                    <TextInput label="Date d'expiration (AAAA-MM-JJ)" mode="outlined" placeholder="2026-12-31"
-                      value={form.expiry_date} onChangeText={(v) => setForm((f) => ({ ...f, expiry_date: v }))} style={styles.input} />
-                  </>
-                )}
-                <TextInput label="Référence (optionnel)" mode="outlined" value={form.reference}
-                  onChangeText={(v) => setForm((f) => ({ ...f, reference: v }))} style={styles.input} />
-                <TextInput label="Note (optionnel)" mode="outlined" value={form.notes} multiline
-                  onChangeText={(v) => setForm((f) => ({ ...f, notes: v }))} style={styles.input} />
-              </>
-            )}
-          </ScrollView>
-        </Dialog.ScrollArea>
-        <Dialog.Actions>
-          <Button onPress={onDismiss}>Annuler</Button>
-          <Button
-            mode="contained"
-            loading={saving}
-            onPress={() => void submit()}
-            buttonColor={isEntry ? '#2E7D32' : undefined}
-          >
-            {isEntry ? 'Ajouter' : 'Retirer'}
-          </Button>
-        </Dialog.Actions>
-      </Dialog>
+        {warehouses.length > 1 ? (
+          <PickerField
+            label="Entrepôt"
+            icon="warehouse"
+            value={form.warehouse_id || null}
+            onChange={(v) => set('warehouse_id', Number(v) || 0)}
+            options={warehouses.map((w) => ({ value: w.id, label: w.name, subtitle: w.branch_name }))}
+          />
+        ) : null}
+
+        {!isEntry ? (
+          <>
+            <Text style={styles.label}>Motif</Text>
+            <View style={styles.reasons}>
+              {EXIT_REASONS.map((r) => <Chip key={r.value} label={r.label} selected={form.reason === r.value} onPress={() => set('reason', r.value)} />)}
+            </View>
+          </>
+        ) : null}
+
+        <FormSection icon="tune-variant" title="Plus d’options" summary={isEntry ? 'Fournisseur, prix d’achat, lot, facture…' : 'Référence, note'}>
+          {isEntry ? (
+            <>
+              <PickerField
+                label="Fournisseur"
+                icon="truck-outline"
+                allowClear
+                value={form.supplier_id || null}
+                onChange={(v) => set('supplier_id', Number(v) || 0)}
+                options={suppliers.map((s) => ({ value: s.id, label: s.name, subtitle: s.phone }))}
+                placeholder="Facultatif"
+              />
+              <Row>
+                <Field label="Prix d’achat unitaire" keyboardType="decimal-pad" value={form.cost_price} onChangeText={(v) => set('cost_price', v)} suffix="F" containerStyle={{ flex: 1 }} />
+                <Field label="N° facture" value={form.invoice_number} onChangeText={(v) => set('invoice_number', v)} containerStyle={{ flex: 1 }} />
+              </Row>
+              <Row>
+                <Field label="N° de lot" value={form.batch_number} onChangeText={(v) => set('batch_number', v)} containerStyle={{ flex: 1 }} />
+                <Field label="Expiration" placeholder="AAAA-MM-JJ" value={form.expiry_date} onChangeText={(v) => set('expiry_date', v)} containerStyle={{ flex: 1 }} />
+              </Row>
+            </>
+          ) : null}
+          <Field label="Référence" value={form.reference} onChangeText={(v) => set('reference', v)} />
+          <Field label="Note" value={form.notes} onChangeText={(v) => set('notes', v)} multiline />
+        </FormSection>
+      </Sheet>
 
       <ProductPicker
         visible={pickerOpen}
         products={products}
-        onSelect={(p) => setForm((f) => ({ ...f, product_id: p.id, product_name: p.name }))}
+        onSelect={(p) => set('product', p)}
         onDismiss={() => setPickerOpen(false)}
       />
-    </Portal>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  dialog: { maxHeight: '88%' },
-  content: { paddingHorizontal: 24, paddingVertical: 8 },
-  intro: { color: '#64748B', marginBottom: 8 },
-  input: { marginBottom: 10 },
-  productBtn: { justifyContent: 'flex-start' },
-  more: { alignSelf: 'flex-start', marginBottom: 4 },
-  divider: { marginVertical: 12 },
+  label: { ...type.caption, color: colors.textMuted, marginBottom: spacing.sm },
+  product: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.md - 4, minHeight: 64, padding: spacing.sm + 4,
+    borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderStrong, marginBottom: spacing.md,
+  },
+  productIcon: { width: 42, height: 42, borderRadius: radius.sm + 2, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  productLabel: { fontSize: 12, fontWeight: '600', color: colors.textMuted },
+  productName: { ...type.bodyStrong, color: colors.text },
+  productMeta: { ...type.small, color: colors.textMuted },
+  qtyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  qtyBtn: {
+    width: TOUCH + 4, height: TOUCH + 4, borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderStrong,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceAlt,
+  },
+  qtyInput: { textAlign: 'center', fontSize: 22, fontWeight: '800' },
+  reasons: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
 });

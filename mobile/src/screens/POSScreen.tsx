@@ -1,61 +1,76 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Image, Linking, Modal, StyleSheet, View } from 'react-native';
-import {
-  ActivityIndicator,
-  Appbar,
-  Avatar,
-  Button,
-  Card,
-  IconButton,
-  Menu,
-  Searchbar,
-  SegmentedButtons,
-  Text,
-  TextInput,
-} from 'react-native-paper';
-import AppHeader from '../components/AppHeader';
+import { FlatList, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Print from 'expo-print';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Page, { PageHeader } from '../components/ui/Page';
+import { Avatar, Badge, Button, Chip, ChipRow, EmptyState, ListItem, LoadingView, Notice, SearchField, Segmented } from '../components/ui/kit';
+import { Field } from '../components/ui/forms';
+import Sheet from '../components/ui/Sheet';
+import BarcodeScanner from '../components/BarcodeScanner';
+import OfflineBanner from '../components/OfflineBanner';
 import { fetchProducts, type Product } from '../api/auth';
 import { fetchCustomers, type Customer } from '../api/customers';
-import { openCashRegister, closeCashRegister, fetchCashRegisters, type CashRegister } from '../api/cashRegisters';
+import { closeCashRegister, fetchCashRegisters, openCashRegister, type CashRegister } from '../api/cashRegisters';
 import { fetchProductByBarcode } from '../api/products';
 import { checkoutSale, fetchBranches, fetchSaleReceipt } from '../api/sales';
 import { fetchWarehouses } from '../api/stock';
-import BarcodeScanner from '../components/BarcodeScanner';
-import OfflineBanner from '../components/OfflineBanner';
+import { getApiErrorMessage } from '../api/errors';
 import { cacheCatalog, cachePosContext, enqueueOfflineSale, loadCachedCatalog, loadPosContext } from '../offline/storage';
 import { buildOfflineSaleFromCart, isOnline } from '../offline/sync';
 import { API_BASE_URL } from '../config/api';
 import { webPaymentUrl } from '../config/web';
-import { colors, spacing } from '../theme/colors';
+import { colors, radius, shadow, spacing, type } from '../theme/colors';
 import { assertWritable } from '../subscription/lock';
-import { unitPriceForQty } from '../utils/pricing';
+import { tierProgress, unitPriceForQty, wholesaleTiers } from '../utils/pricing';
+import { formatMoney, formatNumber } from '../utils/format';
+import { Alert } from '../utils/alert';
+import { error as hapticError, impact, success as hapticSuccess, tap } from '../utils/haptics';
+import { useResponsive } from '../hooks/useResponsive';
 
 type CartLine = { product: Product; quantity: number };
+type PayMethod = 'cash' | 'mobile_money';
 
-function productImageUrl(image: string | null | undefined): string | undefined {
+function imageUrl(image: string | null | undefined) {
   if (!image) return undefined;
-  if (image.startsWith('http')) return image;
-  const origin = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
-  return `${origin}${image.startsWith('/') ? '' : '/'}${image}`;
+  if (/^(https?:|file:|data:|blob:)/.test(image)) return image;
+  return `${API_BASE_URL.replace(/\/api\/v1\/?$/, '')}${image.startsWith('/') ? '' : '/'}${image}`;
+}
+
+/** Montants rapides proposés pour l'encaissement en espèces. */
+function quickAmounts(total: number) {
+  const out = new Set<number>([Math.ceil(total)]);
+  for (const step of [500, 1000, 2000, 5000, 10000]) {
+    const v = Math.ceil(total / step) * step;
+    if (v > total) out.add(v);
+  }
+  return Array.from(out).sort((a, b) => a - b).slice(0, 4);
 }
 
 export default function POSScreen() {
+  const insets = useSafeAreaInsets();
+  const { isTablet, columns } = useResponsive();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [cashRegisters, setCashRegisters] = useState<CashRegister[]>([]);
+  const [registers, setRegisters] = useState<CashRegister[]>([]);
   const [search, setSearch] = useState('');
+  const [category, setCategory] = useState<string | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [branchId, setBranchId] = useState<number | null>(null);
   const [warehouseId, setWarehouseId] = useState<number | null>(null);
   const [customerId, setCustomerId] = useState<number | null>(null);
-  const [cashRegisterId, setCashRegisterId] = useState<number | null>(null);
+  const [registerId, setRegisterId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
-  const [view, setView] = useState('catalog');
-  const [showScanner, setShowScanner] = useState(false);
-  const [customerMenu, setCustomerMenu] = useState(false);
-  const [openingBalance, setOpeningBalance] = useState('0');
+  const [scanner, setScanner] = useState(false);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [customerOpen, setCustomerOpen] = useState(false);
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [payOpen, setPayOpen] = useState(false);
+  const [payMethod, setPayMethod] = useState<PayMethod>('cash');
+  const [received, setReceived] = useState('');
+  const [openingBalance, setOpeningBalance] = useState('');
+  const [registerBusy, setRegisterBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -68,48 +83,31 @@ export default function POSScreen() {
         if (ctx) {
           setBranchId(ctx.branchId);
           setWarehouseId(ctx.warehouseId);
-          setCashRegisterId(ctx.cashRegisterId);
+          setRegisterId(ctx.cashRegisterId);
         }
       }
       try {
-        const [productData, branches, warehouses, customerData, registers] = await Promise.all([
-          fetchProducts(),
-          fetchBranches(),
-          fetchWarehouses(),
-          fetchCustomers(),
-          fetchCashRegisters(),
+        const [productData, branches, warehouses, customerData, regs] = await Promise.all([
+          fetchProducts(), fetchBranches(), fetchWarehouses(), fetchCustomers().catch(() => []), fetchCashRegisters().catch(() => []),
         ]);
         if (cancelled) return;
         setProducts(productData);
         setCustomers(customerData);
-        setCashRegisters(registers);
+        setRegisters(regs);
         const nextBranch = branches[0]?.id || null;
         setBranchId(nextBranch);
         const wh = warehouses.find((w) => w.is_default) || warehouses[0];
         setWarehouseId(wh?.id || null);
-        const openReg = registers.find((r) => r.is_open);
-        if (openReg) setCashRegisterId(openReg.id);
+        const openReg = regs.find((r) => r.is_open);
+        if (openReg) setRegisterId(openReg.id);
         void cacheCatalog(productData.map((p) => ({
-          id: p.id,
-          name: p.name,
-          sku: p.sku,
-          sale_price: p.sale_price,
-          wholesale_price: p.wholesale_price,
-          wholesale_min_qty: p.wholesale_min_qty,
-          wholesale_tiers: p.wholesale_tiers,
-          image: p.image,
-          barcodes: p.barcodes,
-          total_stock: p.total_stock,
+          id: p.id, name: p.name, sku: p.sku, sale_price: p.sale_price,
+          wholesale_price: p.wholesale_price, wholesale_min_qty: p.wholesale_min_qty, wholesale_tiers: p.wholesale_tiers,
+          image: p.image, barcodes: p.barcodes, total_stock: p.total_stock, category_name: p.category_name,
         })));
-        void cachePosContext({
-          branchId: nextBranch,
-          warehouseId: wh?.id || null,
-          cashRegisterId: openReg?.id || null,
-        });
+        void cachePosContext({ branchId: nextBranch, warehouseId: wh?.id || null, cashRegisterId: openReg?.id || null });
       } catch {
-        if (!cancelled && !cached.length) {
-          Alert.alert('Erreur', 'Impossible de charger le catalogue (pas de cache).');
-        }
+        if (!cancelled && !cached.length) Alert.alert('Connexion', 'Impossible de charger le catalogue et aucune copie hors ligne n’est disponible.');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -117,384 +115,578 @@ export default function POSScreen() {
     return () => { cancelled = true; };
   }, []);
 
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    products.forEach((p) => { if (p.category_name) set.add(p.category_name); });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [products]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.sku?.toLowerCase().includes(q) ||
-        p.barcodes?.some((b) => b.code.includes(q)),
-    );
-  }, [products, search]);
+    return products.filter((p) => {
+      if (category && p.category_name !== category) return false;
+      if (!q) return true;
+      return p.name.toLowerCase().includes(q)
+        || p.sku?.toLowerCase().includes(q)
+        || p.barcodes?.some((b) => b.code.includes(q));
+    });
+  }, [products, search, category]);
 
-  const total = cart.reduce(
-    (sum, line) => sum + line.quantity * unitPriceForQty(line.product, line.quantity),
-    0,
-  );
+  const lineTotal = (l: CartLine) => l.quantity * unitPriceForQty(l.product, l.quantity);
+  const total = cart.reduce((s, l) => s + lineTotal(l), 0);
+  const retailTotal = cart.reduce((s, l) => s + l.quantity * Number(l.product.sale_price || 0), 0);
+  const savings = Math.max(0, retailTotal - total);
+  const itemCount = cart.reduce((s, l) => s + l.quantity, 0);
+  const qtyInCart = (id: number) => cart.find((l) => l.product.id === id)?.quantity || 0;
+  const customer = customers.find((c) => c.id === customerId);
+  const register = registers.find((r) => r.id === registerId);
+  const registerOpen = Boolean(register?.is_open);
 
-  const selectedCustomer = customers.find((c) => c.id === customerId);
-  const activeRegister = cashRegisters.find((r) => r.id === cashRegisterId);
-
-  const addToCart = (product: Product) => {
+  const addToCart = (product: Product, qty = 1) => {
     if (!assertWritable()) return;
+    impact();
     setCart((prev) => {
       const existing = prev.find((l) => l.product.id === product.id);
-      if (existing) {
-        return prev.map((l) =>
-          l.product.id === product.id ? { ...l, quantity: l.quantity + 1 } : l,
-        );
-      }
-      return [...prev, { product, quantity: 1 }];
+      if (existing) return prev.map((l) => (l.product.id === product.id ? { ...l, quantity: l.quantity + qty } : l));
+      return [...prev, { product, quantity: qty }];
     });
-    setView('cart');
+  };
+
+  const setQty = (productId: number, quantity: number) => {
+    tap();
+    setCart((prev) => prev
+      .map((l) => (l.product.id === productId ? { ...l, quantity: Math.max(0, quantity) } : l))
+      .filter((l) => l.quantity > 0));
   };
 
   const resolveBarcode = async (code: string) => {
     const trimmed = code.trim();
     if (!trimmed) return;
-    try {
-      const product = await fetchProductByBarcode(trimmed);
-      addToCart(product);
+    const local = products.find((p) => p.barcodes?.some((b) => b.code === trimmed) || p.sku === trimmed);
+    if (local) {
+      addToCart(local);
       setSearch('');
-    } catch {
-      Alert.alert('Introuvable', `Aucun produit pour le code ${trimmed}`);
-    }
-  };
-
-  const handleScan = async (code: string) => {
-    setShowScanner(false);
-    await resolveBarcode(code);
-  };
-
-  /** Scanner USB/Bluetooth (mode clavier) ou Entrée après saisie. */
-  const handleSearchSubmit = async () => {
-    const value = search.trim();
-    if (!value) return;
-    if (/^[0-9A-Za-z\-_.]{4,}$/.test(value) && !/\s/.test(value)) {
-      await resolveBarcode(value);
       return;
     }
+    try {
+      addToCart(await fetchProductByBarcode(trimmed));
+      setSearch('');
+    } catch {
+      hapticError();
+      Alert.alert('Produit introuvable', `Aucun produit pour le code ${trimmed}.`);
+    }
+  };
+
+  /** Douchette USB / Bluetooth (mode clavier) ou Entrée après saisie. */
+  const submitSearch = async () => {
+    const value = search.trim();
+    if (!value) return;
     if (filtered.length === 1) {
       addToCart(filtered[0]);
       setSearch('');
+      return;
     }
+    if (/^[0-9A-Za-z\-_.]{4,}$/.test(value)) await resolveBarcode(value);
   };
 
-  const updateQty = (productId: number, delta: number) => {
-    setCart((prev) =>
-      prev
-        .map((l) =>
-          l.product.id === productId
-            ? { ...l, quantity: Math.max(0, l.quantity + delta) }
-            : l,
-        )
-        .filter((l) => l.quantity > 0),
-    );
+  const resetSale = () => {
+    setCart([]);
+    setCustomerId(null);
+    setReceived('');
+    setPayOpen(false);
+    setCartOpen(false);
   };
 
-  const printReceipt = async (saleId: number): Promise<boolean> => {
+  const printReceipt = async (saleId: number) => {
     try {
       const receipt = await fetchSaleReceipt(saleId);
       await Print.printAsync({ html: receipt.html });
-      return true;
     } catch {
-      return false;
+      Alert.alert('Ticket', 'Impression indisponible. La vente est bien enregistrée.');
     }
   };
 
-  const saveOfflineCashSale = async () => {
+  const saveOffline = async () => {
     if (!branchId) return;
-    const offlineSale = buildOfflineSaleFromCart({
-      branchId,
-      warehouseId,
-      customerId,
-      cashRegisterId,
-      cart,
-    });
-    await enqueueOfflineSale(offlineSale);
-    setCart([]);
-    setCustomerId(null);
-    setView('catalog');
-    Alert.alert(
-      'Vente enregistrée hors ligne',
-      `${offlineSale.local_total.toLocaleString('fr-FR')} XOF\nElle sera synchronisée dès le retour du réseau.`,
-    );
+    const sale = buildOfflineSaleFromCart({ branchId, warehouseId, customerId, cashRegisterId: registerId, cart });
+    await enqueueOfflineSale(sale);
+    hapticSuccess();
+    resetSale();
+    Alert.alert('Vente enregistrée hors ligne', `${formatMoney(sale.local_total)} · elle sera synchronisée au retour du réseau.`);
   };
 
-  const processSale = async (paymentMethod: 'cash' | 'mobile_money') => {
+  const checkout = async () => {
     if (!assertWritable()) return;
-    if (!branchId || !cart.length) {
-      Alert.alert('Panier vide', 'Ajoutez des produits avant de vendre.');
-      return;
-    }
-
-    const online = await isOnline();
-    if (!online) {
-      if (paymentMethod !== 'cash') {
-        Alert.alert('Hors ligne', 'Le Mobile Money nécessite une connexion. Utilisez Espèces.');
-        return;
-      }
-      setProcessing(true);
-      try {
-        await saveOfflineCashSale();
-      } finally {
-        setProcessing(false);
-      }
-      return;
-    }
-
+    if (!branchId || !cart.length) return;
     setProcessing(true);
     try {
+      if (!(await isOnline())) {
+        if (payMethod !== 'cash') {
+          Alert.alert('Hors ligne', 'Le Mobile Money nécessite une connexion. Encaissez en espèces.');
+          return;
+        }
+        await saveOffline();
+        return;
+      }
       const sale = await checkoutSale({
         branch_id: branchId,
         warehouse_id: warehouseId || undefined,
         customer_id: customerId || undefined,
-        cash_register_id: cashRegisterId || undefined,
-        payment_method: paymentMethod,
+        cash_register_id: registerId || undefined,
+        payment_method: payMethod,
         items: cart.map((l) => ({
           product_id: l.product.id,
           quantity: String(l.quantity),
           unit_price: String(unitPriceForQty(l.product, l.quantity)),
         })),
       });
-      if (paymentMethod === 'mobile_money') {
+      hapticSuccess();
+      const change = Number(received || 0) - Number(sale.total || total);
+      resetSale();
+      if (payMethod === 'mobile_money') {
         const url = webPaymentUrl(`/payment/sale/${sale.id}`);
-        setCart([]);
-        setCustomerId(null);
+        Alert.alert('Paiement Mobile Money', `Vente ${sale.reference} créée. Ouvrez le paiement Wave / Orange Money pour le client.`, [
+          { text: 'Plus tard', style: 'cancel' },
+          { text: 'Ouvrir le paiement', onPress: () => void Linking.openURL(url) },
+        ]);
+      } else {
         Alert.alert(
-          'Paiement Mobile Money',
-          `Vente ${sale.reference} créée. Choisissez le moyen de paiement sur Stokeya, puis validez.`,
+          'Vente encaissée ✅',
+          `${sale.reference} · ${formatMoney(sale.total)}${change > 0 ? `\nMonnaie à rendre : ${formatMoney(change)}` : ''}`,
           [
-            { text: 'Plus tard', style: 'cancel' },
-            { text: 'Ouvrir le paiement', onPress: () => Linking.openURL(url) },
+            { text: 'Terminer', style: 'cancel' },
+            { text: 'Imprimer le ticket', onPress: () => void printReceipt(sale.id) },
           ],
         );
-      } else {
-        setCart([]);
-        setView('catalog');
-        const printed = await printReceipt(sale.id);
-        Alert.alert(
-          'Vente réussie',
-          printed
-            ? `${sale.reference}\n${Number(sale.total).toLocaleString('fr-FR')} XOF\nTicket envoyé à l'imprimante.`
-            : `${sale.reference}\n${Number(sale.total).toLocaleString('fr-FR')} XOF\nImpression indisponible.`,
-        );
-        return;
       }
-      setCart([]);
-      setView('catalog');
-    } catch (err: unknown) {
-      const message = (err as { response?: { data?: { detail?: string } } })
-        .response?.data?.detail || 'Vente impossible';
+    } catch (err) {
       const noResponse = !(err as { response?: unknown }).response;
-      if (paymentMethod === 'cash' && noResponse) {
-        await saveOfflineCashSale();
+      if (payMethod === 'cash' && noResponse) {
+        await saveOffline();
         return;
       }
-      Alert.alert('Erreur', message);
+      hapticError();
+      Alert.alert('Vente impossible', getApiErrorMessage(err, 'Vente impossible.'));
     } finally {
       setProcessing(false);
     }
   };
 
-  const handleOpenRegister = async () => {
-    const reg = cashRegisters[0];
+  const openRegister = async () => {
+    const reg = registers[0];
     if (!reg) return;
+    setRegisterBusy(true);
     try {
       const updated = await openCashRegister(reg.id, openingBalance || '0');
-      setCashRegisters((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      setCashRegisterId(updated.id);
-      Alert.alert('Caisse ouverte', `Fond: ${openingBalance} XOF`);
-    } catch {
-      Alert.alert('Erreur', 'Ouverture impossible.');
+      setRegisters((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      setRegisterId(updated.id);
+      setOpeningBalance('');
+      hapticSuccess();
+    } catch (err) {
+      Alert.alert('Ouverture impossible', getApiErrorMessage(err));
+    } finally {
+      setRegisterBusy(false);
     }
   };
 
-  const handleCloseRegister = async () => {
-    if (!activeRegister) return;
-    try {
-      const result = await closeCashRegister(activeRegister.id, String(total));
-      Alert.alert(
-        'Caisse fermée',
-        `Ventes session: ${Number(result.session_sales_total || 0).toLocaleString('fr-FR')} XOF`,
-      );
-      setCashRegisterId(null);
-      const regs = await fetchCashRegisters();
-      setCashRegisters(regs);
-    } catch {
-      Alert.alert('Erreur', 'Clôture impossible.');
-    }
+  const closeRegister = () => {
+    if (!register) return;
+    Alert.alert('Clôturer la caisse ?', 'Le récapitulatif de la session sera calculé.', [
+      { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Clôturer',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const result = await closeCashRegister(register.id, String(total));
+            Alert.alert('Caisse clôturée', `Ventes de la session : ${formatMoney(result.session_sales_total)}`);
+            setRegisterId(null);
+            setRegisters(await fetchCashRegisters());
+          } catch (err) {
+            Alert.alert('Clôture impossible', getApiErrorMessage(err));
+          }
+        },
+      },
+    ]);
   };
+
+  const visibleCustomers = useMemo(() => {
+    const q = customerSearch.trim().toLowerCase();
+    const list = q ? customers.filter((c) => c.name.toLowerCase().includes(q) || c.phone?.includes(q)) : customers;
+    return list.slice(0, 50);
+  }, [customers, customerSearch]);
 
   if (loading) {
-    return <ActivityIndicator style={styles.loader} size="large" color={colors.primary} />;
+    return <Page header={<PageHeader title="Caisse" back={false} />} scroll={false}><LoadingView label="Préparation de la caisse…" /></Page>;
   }
 
-  return (
-    <View style={styles.container}>
-      <AppHeader>
-        <Appbar.Content
-          title="Caisse"
-          subtitle={`${total.toLocaleString('fr-FR')} XOF · ${activeRegister?.is_open ? 'Ouverte' : 'Fermée'}`}
-        />
-        <Appbar.Action icon="barcode-scan" onPress={() => setShowScanner(true)} />
-        <Menu visible={customerMenu} onDismiss={() => setCustomerMenu(false)} anchor={
-          <Appbar.Action icon="account" onPress={() => setCustomerMenu(true)} />
-        }>
-          <Menu.Item title="Sans client" onPress={() => { setCustomerId(null); setCustomerMenu(false); }} />
-          {customers.map((c) => (
-            <Menu.Item key={c.id} title={c.name} onPress={() => { setCustomerId(c.id); setCustomerMenu(false); }} />
-          ))}
-        </Menu>
-      </AppHeader>
-
-      <OfflineBanner />
-
-      {selectedCustomer && (
-        <Text style={styles.customerBadge}>Client: {selectedCustomer.name}</Text>
-      )}
-
-      {!activeRegister?.is_open && (
-        <View style={styles.registerBar}>
-          <TextInput label="Fond de caisse" mode="outlined" dense value={openingBalance}
-            onChangeText={setOpeningBalance} keyboardType="decimal-pad" style={{ flex: 1 }} />
-          <Button mode="contained" onPress={handleOpenRegister}>Ouvrir</Button>
+  const productTile = ({ item }: { item: Product }) => {
+    const inCart = qtyInCart(item.id);
+    const img = imageUrl(item.image);
+    const tiers = wholesaleTiers(item);
+    const stock = Number(item.total_stock ?? 0);
+    const out = item.total_stock != null && stock <= 0;
+    return (
+      <Pressable
+        onPress={() => addToCart(item)}
+        onLongPress={() => { if (inCart) setQty(item.id, 0); }}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.name}, ${formatMoney(item.sale_price)}${inCart ? `, ${inCart} dans le panier` : ''}`}
+        accessibilityHint="Ajoute une unité au panier"
+        style={({ pressed }) => [styles.tile, inCart > 0 && styles.tileOn, pressed && styles.pressed]}
+      >
+        <View style={styles.tileImage}>
+          {img ? (
+            <Image source={{ uri: img }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          ) : (
+            <MaterialCommunityIcons name="package-variant" size={30} color={colors.primary} />
+          )}
+          {inCart > 0 ? (
+            <View style={styles.tileQty}><Text style={styles.tileQtyText}>{inCart}</Text></View>
+          ) : null}
+          {tiers.length ? (
+            <View style={styles.tileTag}><Text style={styles.tileTagText}>Gros</Text></View>
+          ) : null}
         </View>
-      )}
-      {activeRegister?.is_open && (
-        <View style={styles.registerBar}>
-          <Text variant="bodySmall">Caisse ouverte depuis {activeRegister.opened_at?.slice(11, 16)}</Text>
-          <Button mode="outlined" onPress={handleCloseRegister}>Clôturer</Button>
-        </View>
-      )}
-
-      <SegmentedButtons
-        value={view}
-        onValueChange={setView}
-        style={styles.segment}
-        buttons={[
-          { value: 'catalog', label: 'Catalogue', icon: 'format-list-bulleted' },
-          { value: 'cart', label: `Panier (${cart.length})`, icon: 'cart' },
-        ]}
-      />
-
-      {view === 'catalog' ? (
-        <>
-          <Searchbar
-            placeholder="Scannez ou recherchez un produit"
-            value={search}
-            onChangeText={setSearch}
-            onSubmitEditing={handleSearchSubmit}
-            onIconPress={handleSearchSubmit}
-            style={styles.search}
-            autoCapitalize="none"
-          />
-          <Button mode="outlined" icon="camera" onPress={() => setShowScanner(true)} style={styles.scanBtn}>
-            Scanner avec la caméra
-          </Button>
-          <FlatList
-            data={filtered}
-            keyExtractor={(item) => item.id.toString()}
-            contentContainerStyle={styles.productList}
-            renderItem={({ item }) => {
-              const img = productImageUrl(item.image);
-              return (
-                <Card style={styles.productCard} onPress={() => addToCart(item)} mode="elevated">
-                  <Card.Content style={styles.productRow}>
-                    {img ? (
-                      <Image source={{ uri: img }} style={styles.thumb} />
-                    ) : (
-                      <Avatar.Icon size={48} icon="package-variant" style={styles.thumbPlaceholder} color={colors.primary} />
-                    )}
-                    <View style={{ flex: 1 }}>
-                      <Text variant="titleSmall" style={styles.productName}>{item.name}</Text>
-                      <Text variant="bodySmall" style={styles.productPrice}>
-                        {Number(item.sale_price).toLocaleString('fr-FR')} F
-                      </Text>
-                      {Number(item.wholesale_price || 0) > 0 && (
-                        <Text variant="labelSmall" style={{ color: '#2E7D32', fontWeight: '700' }}>
-                          Gros {Number(item.wholesale_price).toLocaleString('fr-FR')} F dès {Number(item.wholesale_min_qty || 10)}
-                        </Text>
-                      )}
-                    </View>
-                    <IconButton icon="plus-circle" iconColor={colors.primary} size={28} onPress={() => addToCart(item)} />
-                  </Card.Content>
-                </Card>
-              );
-            }}
-            ListEmptyComponent={<Text style={styles.empty}>Aucun produit trouvé</Text>}
-          />
-        </>
-      ) : (
-        <View style={styles.cartContainer}>
-          <FlatList
-            data={cart}
-            keyExtractor={(item) => item.product.id.toString()}
-            contentContainerStyle={styles.cartList}
-            ListEmptyComponent={<Text style={styles.empty}>Panier vide</Text>}
-            renderItem={({ item }) => (
-              <View style={styles.cartRow}>
-                <View style={{ flex: 1 }}>
-                  <Text variant="bodyLarge" style={styles.cartName}>{item.product.name}</Text>
-                  <Text variant="bodySmall" style={styles.cartPrice}>
-                    {(item.quantity * unitPriceForQty(item.product, item.quantity)).toLocaleString('fr-FR')} F
-                  </Text>
-                </View>
-                <IconButton icon="minus-circle-outline" size={22} onPress={() => updateQty(item.product.id, -1)} />
-                <Text variant="titleMedium" style={styles.qty}>{item.quantity}</Text>
-                <IconButton icon="plus-circle-outline" size={22} onPress={() => updateQty(item.product.id, 1)} />
-              </View>
-            )}
-          />
-          <View style={styles.checkout}>
-            <Text variant="headlineSmall" style={styles.total}>{total.toLocaleString('fr-FR')} XOF</Text>
-            <Button mode="contained" icon="cash" loading={processing} onPress={() => processSale('cash')}
-              style={styles.payBtn} contentStyle={styles.payBtnContent}>Espèces</Button>
-            <Button mode="contained-tonal" icon="cellphone" loading={processing}
-              onPress={() => processSale('mobile_money')} style={styles.payBtn} contentStyle={styles.payBtnContent}>
-              Wave / Orange Money
-            </Button>
+        <View style={styles.tileBody}>
+          <Text style={styles.tileName} numberOfLines={2} maxFontSizeMultiplier={1.3}>{item.name}</Text>
+          <View style={styles.tileFoot}>
+            <Text style={styles.tilePrice} maxFontSizeMultiplier={1.3}>{formatMoney(item.sale_price)}</Text>
+            {out ? <Text style={styles.tileOut}>Rupture</Text> : null}
           </View>
         </View>
-      )}
+      </Pressable>
+    );
+  };
 
-      <Modal visible={showScanner} animationType="slide">
-        <BarcodeScanner onScan={handleScan} onClose={() => setShowScanner(false)} />
-      </Modal>
+  const cartLines = (
+    <>
+      {cart.length === 0 ? (
+        <EmptyState compact icon="cart-outline" title="Panier vide" message="Touchez un produit ou scannez un code-barres pour l’ajouter." />
+      ) : cart.map((l) => {
+        const unit = unitPriceForQty(l.product, l.quantity);
+        const retail = Number(l.product.sale_price || 0);
+        const tiers = wholesaleTiers(l.product).filter((t) => t.unit_price < retail);
+        const { next } = tierProgress(tiers, l.quantity);
+        return (
+          <View key={l.product.id} style={styles.line}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.lineName} numberOfLines={2}>{l.product.name}</Text>
+              <Text style={styles.lineUnit}>
+                {formatMoney(unit)} / u
+                {unit < retail ? <Text style={styles.lineDeal}>  · prix de gros</Text> : null}
+              </Text>
+              {next ? (
+                <Pressable onPress={() => setQty(l.product.id, next.min_qty)} accessibilityRole="button" hitSlop={6}>
+                  <Text style={styles.lineNudge}>+{formatNumber(next.min_qty - l.quantity)} pour {formatMoney(next.unit_price)}/u →</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            <View style={styles.stepper}>
+              <Pressable onPress={() => setQty(l.product.id, l.quantity - 1)} accessibilityRole="button" accessibilityLabel={`Retirer un ${l.product.name}`} style={styles.stepBtn}>
+                <MaterialCommunityIcons name={l.quantity === 1 ? 'trash-can-outline' : 'minus'} size={18} color={l.quantity === 1 ? colors.error : colors.text} />
+              </Pressable>
+              <TextInput
+                value={String(l.quantity)}
+                onChangeText={(v) => {
+                  const n = Number(v.replace(/[^0-9]/g, ''));
+                  if (Number.isFinite(n)) setCart((prev) => prev.map((x) => (x.product.id === l.product.id ? { ...x, quantity: n } : x)));
+                }}
+                onBlur={() => setCart((prev) => prev.filter((x) => x.quantity > 0))}
+                keyboardType="number-pad"
+                selectTextOnFocus
+                accessibilityLabel={`Quantité de ${l.product.name}`}
+                style={styles.stepInput}
+              />
+              <Pressable onPress={() => setQty(l.product.id, l.quantity + 1)} accessibilityRole="button" accessibilityLabel={`Ajouter un ${l.product.name}`} style={styles.stepBtn}>
+                <MaterialCommunityIcons name="plus" size={18} color={colors.text} />
+              </Pressable>
+            </View>
+            <Text style={styles.lineTotal}>{formatMoney(lineTotal(l))}</Text>
+          </View>
+        );
+      })}
+    </>
+  );
+
+  const cartSummary = (
+    <View style={styles.summary}>
+      <Pressable onPress={() => setCustomerOpen(true)} accessibilityRole="button" accessibilityLabel={customer ? `Client : ${customer.name}. Changer` : 'Choisir un client'} style={styles.customerRow}>
+        {customer ? <Avatar name={customer.name} size={36} /> : (
+          <View style={styles.customerIcon}><MaterialCommunityIcons name="account-plus-outline" size={20} color={colors.primary} /></View>
+        )}
+        <Text style={styles.customerText} numberOfLines={1}>{customer ? customer.name : 'Client de passage'}</Text>
+        <Text style={styles.customerChange}>{customer ? 'Changer' : 'Choisir'}</Text>
+      </Pressable>
+      {savings > 0 ? (
+        <View style={styles.sumRow}>
+          <Text style={styles.sumLabel}>Économie prix de gros</Text>
+          <Text style={[styles.sumValue, { color: colors.success }]}>-{formatMoney(savings)}</Text>
+        </View>
+      ) : null}
+      <View style={styles.sumRow}>
+        <Text style={styles.totalLabel}>Total · {formatNumber(itemCount)} article{itemCount > 1 ? 's' : ''}</Text>
+        <Text style={styles.totalValue} accessibilityLabel={`Total ${formatMoney(total)}`}>{formatMoney(total)}</Text>
+      </View>
+      <Button
+        label={`Encaisser ${formatMoney(total)}`}
+        icon="cash-check"
+        size="lg"
+        disabled={!cart.length}
+        onPress={() => { setPayMethod('cash'); setReceived(''); setPayOpen(true); }}
+      />
     </View>
+  );
+
+  const change = Number(received || 0) - total;
+
+  return (
+    <Page
+      scroll={false}
+      header={(
+        <PageHeader
+          back={false}
+          title="Caisse"
+          subtitle={registerOpen ? `Ouverte depuis ${register?.opened_at?.slice(11, 16) || ''}` : 'Caisse fermée'}
+          actions={[
+            { icon: 'barcode-scan', label: 'Scanner un code-barres', onPress: () => setScanner(true) },
+            { icon: customer ? 'account-check' : 'account-outline', label: 'Choisir le client', onPress: () => setCustomerOpen(true), color: customer ? colors.primary : undefined },
+            ...(registerOpen ? [{ icon: 'lock-outline' as const, label: 'Clôturer la caisse', onPress: closeRegister }] : []),
+          ]}
+        >
+          <SearchField
+            value={search}
+            onChangeText={setSearch}
+            onSubmit={() => void submitSearch()}
+            placeholder="Rechercher ou scanner (douchette)"
+          />
+          {categories.length ? (
+            <ChipRow style={{ paddingTop: spacing.sm }}>
+              <Chip label="Tous" selected={!category} onPress={() => setCategory(null)} />
+              {categories.map((c) => <Chip key={c} label={c} selected={category === c} onPress={() => setCategory(category === c ? null : c)} />)}
+            </ChipRow>
+          ) : null}
+        </PageHeader>
+      )}
+    >
+      <OfflineBanner />
+      {!registerOpen && registers.length > 0 ? (
+        <View style={styles.registerCard}>
+          <MaterialCommunityIcons name="cash-lock" size={22} color={colors.warning} />
+          <TextInput
+            value={openingBalance}
+            onChangeText={(v) => setOpeningBalance(v.replace(/[^0-9]/g, ''))}
+            placeholder="Fond de caisse (F)"
+            placeholderTextColor={colors.textSubtle}
+            keyboardType="number-pad"
+            accessibilityLabel="Fond de caisse"
+            style={styles.registerInput}
+          />
+          <Button label="Ouvrir" size="sm" icon="lock-open-variant-outline" onPress={() => void openRegister()} loading={registerBusy} />
+        </View>
+      ) : null}
+
+      <View style={styles.split}>
+        <View style={{ flex: 1 }}>
+          <FlatList
+            data={filtered}
+            key={`cols-${isTablet ? columns - 1 : 2}`}
+            numColumns={isTablet ? columns - 1 : 2}
+            keyExtractor={(i) => String(i.id)}
+            renderItem={productTile}
+            columnWrapperStyle={{ gap: spacing.sm + 2 }}
+            contentContainerStyle={[styles.grid, { paddingBottom: (isTablet ? spacing.lg : 120) }]}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            initialNumToRender={12}
+            ListEmptyComponent={(
+              <EmptyState
+                icon={search ? 'magnify' : 'package-variant'}
+                title={search ? 'Aucun produit trouvé' : 'Aucun produit'}
+                message={search ? 'Vérifiez l’orthographe ou scannez le code-barres.' : 'Ajoutez des produits dans l’onglet Produits.'}
+              />
+            )}
+          />
+        </View>
+
+        {isTablet ? (
+          <View style={styles.sidePanel}>
+            <Text style={styles.panelTitle} accessibilityRole="header">Panier</Text>
+            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: spacing.md }}>{cartLines}</ScrollView>
+            {cartSummary}
+          </View>
+        ) : null}
+      </View>
+
+      {/* Barre panier (téléphone) */}
+      {!isTablet && cart.length > 0 ? (
+        <Pressable
+          onPress={() => { tap(); setCartOpen(true); }}
+          accessibilityRole="button"
+          accessibilityLabel={`Voir le panier, ${itemCount} articles, ${formatMoney(total)}`}
+          style={({ pressed }) => [styles.cartBar, shadow(3), pressed && { opacity: 0.9 }]}
+        >
+          <View style={styles.cartCount}><Text style={styles.cartCountText}>{itemCount}</Text></View>
+          <Text style={styles.cartBarText}>Voir le panier</Text>
+          <Text style={styles.cartBarTotal}>{formatMoney(total)}</Text>
+          <MaterialCommunityIcons name="chevron-up" size={22} color="#fff" />
+        </Pressable>
+      ) : null}
+
+      <Sheet visible={cartOpen} title="Panier" subtitle={`${formatNumber(itemCount)} article${itemCount > 1 ? 's' : ''}`} onClose={() => setCartOpen(false)}>
+        {cartLines}
+        {cart.length ? (
+          <>
+            <View style={{ height: spacing.md }} />
+            {cartSummary}
+            <Button label="Vider le panier" variant="ghost" icon="cart-remove" onPress={() => { setCart([]); setCartOpen(false); }} style={{ marginTop: spacing.sm }} />
+          </>
+        ) : null}
+      </Sheet>
+
+      <Sheet
+        visible={payOpen}
+        title="Encaissement"
+        subtitle={`${formatMoney(total)} · ${customer ? customer.name : 'client de passage'}`}
+        onClose={() => setPayOpen(false)}
+        footer={(
+          <Button
+            label={payMethod === 'cash' ? 'Valider la vente' : 'Créer et payer'}
+            icon="check-circle-outline"
+            size="lg"
+            onPress={() => void checkout()}
+            loading={processing}
+            disabled={payMethod === 'cash' && received !== '' && change < 0}
+            style={{ flex: 1 }}
+          />
+        )}
+      >
+        <Segmented
+          value={payMethod}
+          onChange={setPayMethod}
+          options={[
+            { value: 'cash', label: 'Espèces', icon: 'cash' },
+            { value: 'mobile_money', label: 'Wave / OM', icon: 'cellphone' },
+          ]}
+          style={{ marginBottom: spacing.md }}
+        />
+        <View style={styles.payTotal}>
+          <Text style={styles.payTotalLabel}>À payer</Text>
+          <Text style={styles.payTotalValue}>{formatMoney(total)}</Text>
+        </View>
+        {payMethod === 'cash' ? (
+          <>
+            <Field label="Montant reçu" keyboardType="number-pad" value={received} onChangeText={(v) => setReceived(v.replace(/[^0-9]/g, ''))} suffix="F" />
+            <ChipRow style={{ marginBottom: spacing.md }}>
+              {quickAmounts(total).map((a) => <Chip key={a} label={formatMoney(a)} selected={Number(received) === a} onPress={() => setReceived(String(a))} />)}
+            </ChipRow>
+            {received ? (
+              <Notice
+                tone={change >= 0 ? 'success' : 'error'}
+                icon={change >= 0 ? 'cash-refund' : 'alert-circle'}
+                message={change >= 0 ? `Monnaie à rendre : ${formatMoney(change)}` : `Il manque ${formatMoney(-change)}`}
+              />
+            ) : null}
+          </>
+        ) : (
+          <Notice tone="info" message="La vente est créée puis la page de paiement Wave / Orange Money s’ouvre pour le client." />
+        )}
+      </Sheet>
+
+      <Sheet visible={customerOpen} title="Client" onClose={() => setCustomerOpen(false)}>
+        <SearchField value={customerSearch} onChangeText={setCustomerSearch} placeholder="Nom ou téléphone" style={{ marginBottom: spacing.sm }} />
+        <ListItem icon="account-outline" iconColor={colors.textMuted} title="Client de passage" subtitle="Sans fiche client" onPress={() => { setCustomerId(null); setCustomerOpen(false); }} right={!customerId ? <Badge label="Actuel" tone="primary" /> : undefined} chevron={false} />
+        {visibleCustomers.map((c) => (
+          <ListItem
+            key={c.id}
+            avatar={c.name}
+            title={c.name}
+            subtitle={c.phone || c.email || undefined}
+            onPress={() => { setCustomerId(c.id); setCustomerOpen(false); tap(); }}
+            right={customerId === c.id ? <Badge label="Actuel" tone="primary" /> : undefined}
+            chevron={false}
+          />
+        ))}
+        {!visibleCustomers.length && customers.length ? <EmptyState compact icon="account-search" title="Aucun client trouvé" /> : null}
+      </Sheet>
+
+      <Modal visible={scanner} animationType="slide" onRequestClose={() => setScanner(false)}>
+        <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: '#000' }}>
+          <BarcodeScanner
+            continuous
+            onScan={(code) => { void resolveBarcode(code); }}
+            onClose={() => setScanner(false)}
+          />
+        </View>
+      </Modal>
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  header: { backgroundColor: colors.surface },
-  loader: { marginTop: 48 },
-  customerBadge: { paddingHorizontal: spacing.md, paddingTop: spacing.sm, color: colors.secondary, fontWeight: '600' },
-  registerBar: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: spacing.md, paddingBottom: 0 },
-  segment: { margin: spacing.md, marginBottom: spacing.sm },
-  search: { marginHorizontal: spacing.md, marginBottom: spacing.sm, backgroundColor: colors.surface },
-  scanBtn: { marginHorizontal: spacing.md, marginBottom: spacing.sm },
-  productList: { padding: spacing.md, paddingTop: 0, paddingBottom: spacing.xl },
-  productCard: { marginBottom: spacing.sm, backgroundColor: colors.surface },
-  productRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  thumb: { width: 48, height: 48, borderRadius: 8, backgroundColor: '#E5E7EB' },
-  thumbPlaceholder: { backgroundColor: `${colors.primary}15` },
-  productName: { fontWeight: '600' },
-  productPrice: { color: colors.primary, marginTop: 2, fontWeight: '600' },
-  cartContainer: { flex: 1 },
-  cartList: { padding: spacing.md, flexGrow: 1 },
-  cartRow: {
-    flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface,
-    borderRadius: 12, padding: spacing.sm, marginBottom: spacing.sm,
-    borderWidth: 1, borderColor: colors.border,
+  pressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
+  registerCard: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm, margin: spacing.md, marginBottom: 0, padding: spacing.sm + 2,
+    paddingLeft: spacing.md, borderRadius: radius.md, backgroundColor: colors.warningSoft, borderWidth: 1, borderColor: `${colors.warning}33`,
   },
-  cartName: { fontWeight: '600' },
-  cartPrice: { color: colors.textMuted },
-  qty: { minWidth: 24, textAlign: 'center', fontWeight: '700' },
-  checkout: { padding: spacing.md, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border },
-  total: { fontWeight: '800', color: colors.primary, textAlign: 'center', marginBottom: spacing.md },
-  payBtn: { marginBottom: spacing.sm },
-  payBtnContent: { paddingVertical: 6 },
-  empty: { textAlign: 'center', color: colors.textMuted, marginTop: spacing.xl },
+  registerInput: { flex: 1, minHeight: 44, fontSize: 15, color: colors.text, backgroundColor: colors.surface, borderRadius: radius.sm, paddingHorizontal: spacing.sm + 4 },
+  split: { flex: 1, flexDirection: 'row' },
+  grid: { padding: spacing.md, gap: spacing.sm + 2, flexGrow: 1 },
+  tile: {
+    flex: 1, backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, overflow: 'hidden', maxWidth: '100%',
+  },
+  tileOn: { borderColor: colors.primary, borderWidth: 2 },
+  tileImage: { aspectRatio: 1.35, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  tileQty: {
+    position: 'absolute', top: 8, right: 8, minWidth: 28, height: 28, borderRadius: 14, paddingHorizontal: 6,
+    backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#fff',
+  },
+  tileQtyText: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  tileTag: { position: 'absolute', left: 8, top: 8, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, backgroundColor: colors.success },
+  tileTagText: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  tileBody: { padding: spacing.sm + 2, gap: 4, flex: 1, justifyContent: 'space-between' },
+  tileName: { fontSize: 14, fontWeight: '700', color: colors.text, lineHeight: 18 },
+  tileFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  tilePrice: { fontSize: 15, fontWeight: '800', color: colors.primaryDark },
+  tileOut: { fontSize: 11, fontWeight: '800', color: colors.error },
+  sidePanel: {
+    width: 380, backgroundColor: colors.surface, borderLeftWidth: 1, borderLeftColor: colors.border, padding: spacing.md,
+  },
+  panelTitle: { ...type.title, color: colors.text, marginBottom: spacing.sm },
+  line: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm + 4,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border,
+  },
+  lineName: { fontSize: 14, fontWeight: '700', color: colors.text },
+  lineUnit: { fontSize: 12.5, color: colors.textMuted, marginTop: 2 },
+  lineDeal: { color: colors.success, fontWeight: '800' },
+  lineNudge: { fontSize: 12, color: colors.warning, fontWeight: '700', marginTop: 3 },
+  lineTotal: { minWidth: 76, textAlign: 'right', fontSize: 14, fontWeight: '800', color: colors.text },
+  stepper: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt },
+  stepBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  stepInput: { minWidth: 34, textAlign: 'center', fontSize: 15, fontWeight: '800', color: colors.text, paddingVertical: 4 },
+  summary: { gap: spacing.sm + 2, paddingTop: spacing.sm },
+  customerRow: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 2, minHeight: 52, paddingHorizontal: spacing.sm + 4,
+    borderRadius: radius.md, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border,
+  },
+  customerIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  customerText: { flex: 1, fontSize: 14, fontWeight: '700', color: colors.text },
+  customerChange: { fontSize: 13, fontWeight: '800', color: colors.primaryDark },
+  sumRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sumLabel: { ...type.small, color: colors.textMuted },
+  sumValue: { fontSize: 14, fontWeight: '800' },
+  totalLabel: { fontSize: 14, fontWeight: '700', color: colors.textMuted },
+  totalValue: { fontSize: 24, fontWeight: '800', color: colors.text, letterSpacing: -0.5 },
+  cartBar: {
+    position: 'absolute', left: spacing.md, right: spacing.md, bottom: spacing.md, minHeight: 60, borderRadius: radius.lg,
+    backgroundColor: colors.secondary, flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 4, paddingHorizontal: spacing.md,
+  },
+  cartCount: { minWidth: 32, height: 32, borderRadius: 16, paddingHorizontal: 6, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  cartCountText: { color: '#fff', fontWeight: '800' },
+  cartBarText: { flex: 1, color: '#fff', fontSize: 15, fontWeight: '700' },
+  cartBarTotal: { color: '#fff', fontSize: 17, fontWeight: '800' },
+  payTotal: { alignItems: 'center', paddingVertical: spacing.md, marginBottom: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceAlt },
+  payTotalLabel: { ...type.caption, color: colors.textMuted, textTransform: 'uppercase' },
+  payTotalValue: { fontSize: 34, fontWeight: '800', color: colors.text, letterSpacing: -0.8 },
 });
