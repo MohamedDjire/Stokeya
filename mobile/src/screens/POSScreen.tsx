@@ -664,7 +664,8 @@ const styles = StyleSheet.create({
   lineTotal: { minWidth: 76, textAlign: 'right', fontSize: 14, fontWeight: '800', color: colors.text },
   stepper: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt },
   stepBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  stepInput: { minWidth: 34, textAlign: 'center', fontSize: 15, fontWeight: '800', color: colors.text, paddingVertical: 4 },
+  // Largeur fixe : sur le web (PWA Windows) un TextInput prend sinon ~170 px et écrase le nom du produit.
+  stepInput: { width: 48, textAlign: 'center', fontSize: 15, fontWeight: '800', color: colors.text, paddingVertical: 4 },
   summary: { gap: spacing.sm + 2, paddingTop: spacing.sm },
   customerRow: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 2, minHeight: 52, paddingHorizontal: spacing.sm + 4,
