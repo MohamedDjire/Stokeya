@@ -8,9 +8,10 @@ import RemoveIcon from '@mui/icons-material/Remove';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import type { ShopInfo, ShopProduct } from '../../api/shop';
-import { formatCurrency, formatNumber } from '../../utils/format';
+import { formatCurrency } from '../../utils/format';
 import { shopImageUrl, unitPrice } from './utils';
 import { shopPrimary } from './shopTheme';
+import QtyInput from '../QtyInput';
 import { useLocale } from '../../locale/useLocale';
 
 export type CartLine = { product: ShopProduct; qty: number };
@@ -138,7 +139,7 @@ export default function ShopQuickOrder({
                       <IconButton size="small" onClick={() => onSetCartQty(l.product.id, l.qty - 1)}>
                         <RemoveIcon fontSize="small" />
                       </IconButton>
-                      <Typography sx={{ minWidth: 28, textAlign: 'center', fontWeight: 700 }}>{formatNumber(l.qty)}</Typography>
+                      <QtyInput value={l.qty} onChange={(q) => onSetCartQty(l.product.id, q)} ariaLabel={`${tr('Quantité')} ${l.product.name}`} />
                       <IconButton size="small" onClick={() => onSetCartQty(l.product.id, l.qty + 1)}>
                         <AddIcon fontSize="small" />
                       </IconButton>

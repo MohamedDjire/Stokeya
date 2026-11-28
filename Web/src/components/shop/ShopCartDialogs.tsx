@@ -14,10 +14,11 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { useState } from 'react';
 import { formatItemOptions, type ShopInfo, type ShopOrderResult } from '../../api/shop';
-import { formatCurrency, formatNumber, formatQty } from '../../utils/format';
+import { formatCurrency, formatNumber } from '../../utils/format';
 import { availablePaymentMethods, shopImageUrl, unitPrice, type ShopPaymentChoice } from './utils';
 import type { CartLine } from './ShopQuickOrder';
 import { SHOP, SHOP_EASE, safeAlpha, shopPrimary } from './shopTheme';
+import QtyInput from '../QtyInput';
 import { useLocale } from '../../locale/useLocale';
 import { SlideUp } from './transitions';
 
@@ -149,7 +150,7 @@ export function ShopCartDialog({
                         <IconButton size="small" onClick={() => onSetQty(l.product.id, l.qty - 1)} aria-label={tr('Moins')}>
                           <RemoveIcon sx={{ fontSize: 15 }} />
                         </IconButton>
-                        <Typography sx={{ minWidth: 22, textAlign: 'center', fontWeight: 700, fontSize: '0.85rem' }}>{formatQty(l.qty)}</Typography>
+                        <QtyInput value={l.qty} onChange={(q) => onSetQty(l.product.id, q)} ariaLabel={`${tr('Quantité')} ${l.product.name}`} sx={{ fontSize: '0.85rem' }} />
                         <IconButton size="small" onClick={() => onSetQty(l.product.id, l.qty + 1)} aria-label={tr('Plus')}>
                           <AddIcon sx={{ fontSize: 15 }} />
                         </IconButton>

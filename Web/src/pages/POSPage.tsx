@@ -57,6 +57,7 @@ import { cashierStockAlert } from '../api/stockRequests';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import { useLocale } from '../locale/useLocale';
 import { tr as trStatic } from '../locale/tr';
+import QtyInput from '../components/QtyInput';
 
 function formatSyncDetail(detail: unknown): string {
   if (!detail) return trStatic('Erreur inconnue');
@@ -408,6 +409,9 @@ export default function POSPage() {
         .filter((l) => l.quantity > 0),
     );
   };
+
+  const setLineQty = (id: number, quantity: number) =>
+    setCart((prev) => prev.map((l) => (l.product.id === id ? { ...l, quantity } : l)));
 
   const removeLine = (id: number) => setCart((prev) => prev.filter((l) => l.product.id !== id));
 
@@ -848,9 +852,12 @@ export default function POSPage() {
                         <IconButton size="small" sx={{ p: 0.35 }} onClick={() => changeQty(l.product.id, -1)}>
                           <RemoveIcon sx={{ fontSize: 16 }} />
                         </IconButton>
-                        <Typography variant="body2" sx={{ minWidth: 16, textAlign: 'center', fontWeight: 600, fontSize: 13 }}>
-                          {formatNumber(l.quantity)}
-                        </Typography>
+                        <QtyInput
+                          value={l.quantity}
+                          onChange={(q) => setLineQty(l.product.id, q)}
+                          ariaLabel={`${tr('Quantité')} ${l.product.name}`}
+                          sx={{ fontSize: 13, fontWeight: 600, flexShrink: 0 }}
+                        />
                         <IconButton size="small" sx={{ p: 0.35 }} onClick={() => changeQty(l.product.id, 1)}>
                           <AddIcon sx={{ fontSize: 16 }} />
                         </IconButton>

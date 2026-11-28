@@ -22,6 +22,7 @@ import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
 import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
 import type { ShopInfo, ShopProduct } from '../../api/shop';
 import { formatCurrency, formatNumber } from '../../utils/format';
+import QtyInput from '../QtyInput';
 import { useLocale } from '../../locale/useLocale';
 import {
   GALLERY_AUTOPLAY_MS, shareShopProduct, shopImageUrl, shopTiers, unitPrice,
@@ -528,9 +529,14 @@ export default function ShopProductDialog({
                 <IconButton disabled={out || qty <= 1} onClick={() => step(-1)} aria-label={tr('Moins')} sx={{ width: 44, height: 44 }}>
                   <RemoveIcon sx={{ fontSize: 18 }} />
                 </IconButton>
-                <Typography sx={{ minWidth: 28, textAlign: 'center', fontWeight: 800, fontSize: '0.95rem' }}>
-                  {formatNumber(qty)}
-                </Typography>
+                <QtyInput
+                  value={qty}
+                  onChange={onQtyChange}
+                  max={Number.isFinite(maxQty) ? Math.max(1, maxQty) : undefined}
+                  disabled={out}
+                  ariaLabel={tr('Quantité')}
+                  sx={{ fontWeight: 800, fontSize: '0.95rem' }}
+                />
                 <IconButton disabled={out || qty >= maxQty} onClick={() => step(1)} aria-label={tr('Plus')} sx={{ width: 44, height: 44 }}>
                   <AddIcon sx={{ fontSize: 18 }} />
                 </IconButton>

@@ -22,6 +22,7 @@ import {
   BRAND, SHOP, SHOP_EASE, brandAlpha, initials, productTint, safeAlpha, shopPrimary,
 } from './shopTheme';
 import { useReveal } from './useReveal';
+import QtyInput from '../QtyInput';
 import { useLocale } from '../../locale/useLocale';
 
 const pop = keyframes`
@@ -515,9 +516,12 @@ const ProductCard = memo(function ProductCard({
               <IconButton size="small" onClick={(e) => step(e, -1)} aria-label={tr('Retirer un')} sx={{ borderRadius: 0, height: '100%', width: 40, color: primary }}>
                 <RemoveIcon sx={{ fontSize: 18 }} />
               </IconButton>
-              <Typography key={inCart} sx={{ flex: 1, textAlign: 'center', fontWeight: 900, color: primary, fontSize: '0.95rem', animation: `${pop} .3s ${SHOP_EASE}` }}>
-                {inCart}
-              </Typography>
+              <QtyInput
+                value={inCart}
+                onChange={(q) => onSetCartQty?.(product.id, q)}
+                ariaLabel={`${tr('Quantité')} ${product.name}`}
+                sx={{ flex: 1, justifyContent: 'center', fontWeight: 900, color: primary, fontSize: '0.95rem' }}
+              />
               <IconButton size="small" onClick={(e) => step(e, 1)} aria-label={tr('Ajouter un')} sx={{ borderRadius: 0, height: '100%', width: 40, color: '#fff', bgcolor: primary, '&:hover': { bgcolor: primary, filter: 'brightness(1.1)' } }}>
                 <AddIcon sx={{ fontSize: 18 }} />
               </IconButton>
