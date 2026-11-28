@@ -202,7 +202,7 @@ export default function StockScreen() {
       </View>
       <View style={styles.kpis}>
         <StatTile label="Valeur" value={formatMoneyCompact(dashboard?.stock_value)} icon="cash-multiple" style={styles.kpi} />
-        <StatTile label="Produits" value={formatNumber(dashboard?.products_count ?? 0)} icon="package-variant" color={colors.secondary} onPress={() => setStatus('')} style={styles.kpi} />
+        <StatTile label="Produits" value={formatNumber(dashboard?.total_products ?? 0)} icon="package-variant" color={colors.secondary} onPress={() => setStatus('')} style={styles.kpi} />
         <StatTile label="Faible" value={formatNumber(dashboard?.low_stock ?? 0)} icon="alert-outline" color={colors.warning} onPress={() => setStatus('low')} style={styles.kpi} />
         <StatTile label="Rupture" value={formatNumber(dashboard?.out_of_stock ?? 0)} icon="close-octagon-outline" color={colors.error} onPress={() => setStatus('out_of_stock')} style={styles.kpi} />
       </View>

@@ -165,7 +165,7 @@ export default function ShopOrdersScreen() {
                   </View>
                   {action && next && accessible ? (
                     <View style={styles.actions}>
-                      <Button size="sm" variant="ghost" label="Voir le détail" icon="eye-outline" onPress={() => open(item)} />
+                      <Button size="sm" variant="ghost" label="Détail" icon="eye-outline" accessibilityHint="Ouvre le détail de la commande" onPress={() => open(item)} />
                       <Button
                         size="sm"
                         variant={untreated ? 'primary' : 'secondary'}

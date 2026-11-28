@@ -202,7 +202,7 @@ export default function ShopOrderDetailScreen() {
         ) : null}
         <View style={styles.footerRow}>
           {canCancel ? (
-            <Button label="Annuler" icon="close" variant="danger" onPress={() => void changeStatus('cancelled')} loading={saving === 'cancelled'} disabled={!!saving && saving !== 'cancelled'} style={{ flex: 1 }} />
+            <Button label="Annuler" icon="close" variant="danger" onPress={() => void changeStatus('cancelled')} loading={saving === 'cancelled'} disabled={!!saving && saving !== 'cancelled'} />
           ) : null}
           {primary ? (
             <Button
@@ -212,7 +212,7 @@ export default function ShopOrderDetailScreen() {
               onPress={() => void changeStatus(primary)}
               loading={saving === primary}
               disabled={!!saving && saving !== primary}
-              style={{ flex: 2 }}
+              style={{ flex: 1 }}
             />
           ) : null}
         </View>

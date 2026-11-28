@@ -77,7 +77,7 @@ export default function MoreScreen() {
       title: 'Compte & entreprise',
       items: [
         { title: 'Utilisateurs', subtitle: 'Équipe et droits d’accès', icon: 'account-key-outline', color: '#37474F', route: 'Users', show: can('users') || admin },
-        { title: 'Mon pack', subtitle: subscription?.plan?.name ? `Pack ${subscription.plan.name}` : 'Votre pack et vos limites', icon: 'crown-outline', color: '#B7791F', route: 'Subscription' },
+        { title: 'Mon pack', subtitle: subscription?.plan?.name ? subscription.plan.name : 'Votre pack et vos limites', icon: 'crown-outline', color: '#B7791F', route: 'Subscription' },
         { title: 'Assistant Stokeya', subtitle: 'Aide et réponses à vos questions', icon: 'robot-happy-outline', color: colors.primary, route: 'Assistant' },
       ],
     },

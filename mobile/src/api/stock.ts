@@ -239,14 +239,15 @@ export async function cancelTransfer(id: number) {
   return data;
 }
 
+/** Réponse de GET /stock/dashboard/ (inventory.services.get_stock_dashboard). */
 export interface StockDashboardData {
-  products_count: number;
-  stock_qty: string | number;
+  total_products: number;
+  stock_total_qty: string | number;
   stock_value: string | number;
   out_of_stock: number;
   low_stock: number;
   movements_today: number;
-  shops_count: number;
+  branches_count: number;
   warehouses_count: number;
 }
 

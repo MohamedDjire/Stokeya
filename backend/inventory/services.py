@@ -1417,21 +1417,24 @@ def _pos_stock_warehouse(branch):
     )
 
 
-def _default_supply_warehouse(branch, company):
-    """Entrepôt d'approvisionnement par défaut du PDV / siège."""
-    if branch.default_supply_warehouse_id:
+def _default_supply_warehouse(branch, company, exclude=None):
+    """
+    Entrepôt d'approvisionnement par défaut du PDV / siège.
+    `exclude` : entrepôt destination — il ne peut jamais être sa propre source
+    (cas d'une entreprise avec un seul entrepôt).
+    """
+    exclude_id = getattr(exclude, 'id', exclude)
+    if branch.default_supply_warehouse_id and branch.default_supply_warehouse_id != exclude_id:
         return branch.default_supply_warehouse
     from branches.models import Branch
     from warehouses.models import Warehouse
     main = Branch.objects.filter(company=company, is_main=True).first()
     if not main:
         return None
-    return (
-        Warehouse.objects.filter(branch=main, is_active=True)
-        .filter(Q(is_pos_stock=True) | Q(is_default=True))
-        .order_by('-is_pos_stock', '-is_default', 'id')
-        .first()
-    )
+    qs = Warehouse.objects.filter(branch=main, is_active=True).filter(Q(is_pos_stock=True) | Q(is_default=True))
+    if exclude_id:
+        qs = qs.exclude(id=exclude_id)
+    return qs.order_by('-is_pos_stock', '-is_default', 'id').first()
 
 
 def _next_request_reference(company):
@@ -1479,7 +1482,7 @@ def upsert_replenishment_request(
         proposed = Decimal('1')
 
     if from_warehouse is None:
-        from_warehouse = _default_supply_warehouse(to_warehouse.branch, company)
+        from_warehouse = _default_supply_warehouse(to_warehouse.branch, company, exclude=to_warehouse)
 
     # Demande ouverte existante pour ce magasin
     open_req = (
@@ -1559,6 +1562,10 @@ def ensure_auto_low_stock_after_sale(*, company, warehouse, product_ids, user=No
     """Après une vente : crée des demandes auto si stock ≤ min."""
     if not product_ids:
         return []
+    # Sans autre entrepôt pour servir la demande (entreprise mono-site), une demande
+    # auto n'a pas de sens : le réassort passe par les achats fournisseurs.
+    if _default_supply_warehouse(warehouse.branch, company, exclude=warehouse) is None:
+        return []
     created = []
     levels = {
         lv.product_id: lv
@@ -1626,7 +1633,7 @@ def hq_approve_request(stock_request, user, from_warehouse=None):
         stock_request.from_warehouse = from_warehouse
     if not stock_request.from_warehouse_id:
         stock_request.from_warehouse = _default_supply_warehouse(
-            stock_request.to_warehouse.branch, stock_request.company,
+            stock_request.to_warehouse.branch, stock_request.company, exclude=stock_request.to_warehouse,
         )
     stock_request.status = RequestStatus.APPROVED
     stock_request.processed_by = user
@@ -1648,7 +1655,9 @@ def fulfill_request_as_transfer(stock_request, user, from_warehouse=None):
     stock_request.refresh_from_db()
     src = from_warehouse or stock_request.from_warehouse
     if not src:
-        src = _default_supply_warehouse(stock_request.to_warehouse.branch, stock_request.company)
+        src = _default_supply_warehouse(
+            stock_request.to_warehouse.branch, stock_request.company, exclude=stock_request.to_warehouse,
+        )
     if not src:
         raise StockError('Indiquez un entrepôt source pour servir la requête.')
 

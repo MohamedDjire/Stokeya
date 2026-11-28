@@ -473,7 +473,7 @@ def _append_history(order, status, user=None, note=''):
     history = list(order.status_history or [])
     history.append({
         'status': status, 'at': timezone.now().isoformat(),
-        'by': user.get_full_name() if user else 'Systeme', 'note': note,
+        'by': user.get_full_name() if user else 'Système', 'note': note,
     })
     order.status_history = history
 
@@ -572,7 +572,7 @@ def create_shop_order(online_shop, items_data, customer_data, **extra):
         subtotal=subtotal, tax_amount=tax_amount, delivery_fee=delivery_fee,
         discount_amount=discount_amount, total=total, stock_reserved=False, stock_deducted=False,
     )
-    _append_history(order, ShopOrderStatus.PENDING, note='Commande creee')
+    _append_history(order, ShopOrderStatus.PENDING, note='Commande créée')
     order.save(update_fields=['status_history'])
     for item in order_items:
         ShopOrderItem.objects.create(order=order, **item)
