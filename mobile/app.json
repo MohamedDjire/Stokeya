@@ -30,7 +30,7 @@
     },
     "android": {
       "package": "com.stokeya.app",
-      "versionCode": 1,
+      "versionCode": 2,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0B1F3A"
@@ -107,8 +107,9 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "to-set-after-eas-init"
+        "projectId": "428029ad-1ae0-4d0b-8f01-6dab20f552b6"
       }
-    }
+    },
+    "owner": "mohameddjire"
   }
 }
