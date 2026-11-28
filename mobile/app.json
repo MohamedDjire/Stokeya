@@ -30,7 +30,7 @@
     },
     "android": {
       "package": "com.stokeya.app",
-      "versionCode": 2,
+      "versionCode": 4,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0B1F3A"
