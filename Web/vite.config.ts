@@ -8,7 +8,8 @@ export default defineConfig({
     // Rend stokeya.com installable (Android, Windows, Mac, Chromebook) : manifest + service worker.
     VitePWA({
       registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      // Enregistrement fait dans src/pwa/registerServiceWorker.ts (rechargement auto à chaque mise à jour)
+      injectRegister: false,
       includeAssets: ['favicon.svg', 'icons/apple-touch-icon.png'],
       manifest: {
         id: '/',

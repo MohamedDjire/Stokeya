@@ -9,6 +9,9 @@ import { hydrateLocaleFromStorage } from './locale/runtime';
 import App from './App';
 // Capte tôt la proposition d'installation (page /installer)
 import './pwa/installPrompt';
+import { registerServiceWorker } from './pwa/registerServiceWorker';
+
+registerServiceWorker();
 
 hydrateLocaleFromStorage();
 
