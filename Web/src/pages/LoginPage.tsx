@@ -16,6 +16,7 @@ import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
+import InstallMobileIcon from '@mui/icons-material/InstallMobile';
 import AuthShell from '../components/AuthShell';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { clearError, loginThunk } from '../store/authSlice';
@@ -188,6 +189,22 @@ export default function LoginPage() {
               {tr('Créer un compte')}
             </Link>
           </Box>
+          <Button
+            component={RouterLink}
+            to="/installer"
+            variant="outlined"
+            startIcon={<InstallMobileIcon />}
+            sx={{
+              borderRadius: 999,
+              fontWeight: 700,
+              textTransform: 'none',
+              borderColor: '#CBD5E1',
+              color: '#0B1F3A',
+              '&:hover': { borderColor: '#0D9488', color: '#0D9488', bgcolor: 'rgba(13,148,136,0.06)' },
+            }}
+          >
+            {tr("Télécharger l'application")}
+          </Button>
         </Stack>
       </Box>
     </AuthShell>

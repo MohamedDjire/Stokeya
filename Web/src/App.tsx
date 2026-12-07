@@ -41,6 +41,7 @@ const StockTransfersPage = lazy(() => import('./pages/StockTransfersPage'));
 const PosOutletPage = lazy(() => import('./pages/PosOutletPage'));
 const ShopPage = lazy(() => import('./pages/ShopPage'));
 const ShopOrdersPage = lazy(() => import('./pages/ShopOrdersPage'));
+const InstallerPage = lazy(() => import('./pages/InstallerPage'));
 const OpsLoginPage = lazy(() => import('./pages/ops/OpsLoginPage'));
 const OpsConsolePage = lazy(() => import('./pages/ops/OpsConsolePage'));
 
@@ -91,6 +92,7 @@ export default function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/installer" element={<InstallerPage />} />
         <Route path="/shop/:slug" element={<ShopPage />} />
         <Route path="/shop/:slug/p/:productId" element={<ShopPage />} />
         <Route path="/s/:code" element={<ShopPage />} />

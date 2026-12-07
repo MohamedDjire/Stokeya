@@ -48,6 +48,8 @@ import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import ShoppingBagIcon from '@mui/icons-material/ShoppingBagOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
 import LogoutIcon from '@mui/icons-material/Logout';
+import InstallMobileIcon from '@mui/icons-material/InstallMobile';
+import { isRunningStandalone } from '../pwa/installPrompt';
 import PersonIcon from '@mui/icons-material/PersonOutline';
 import NotificationsIcon from '@mui/icons-material/NotificationsOutlined';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
@@ -504,6 +506,12 @@ export default function Layout() {
               <ListItemIcon><WorkspacePremiumIcon fontSize="small" /></ListItemIcon>
               {t('nav.subscription')}
             </MenuItem>
+            {!isRunningStandalone() && (
+              <MenuItem onClick={() => { setAnchorEl(null); navigate('/installer'); }}>
+                <ListItemIcon><InstallMobileIcon fontSize="small" /></ListItemIcon>
+                {tr("Installer l'application")}
+              </MenuItem>
+            )}
             <MenuItem onClick={handleLogout} sx={{ color: 'error.main' }}>
               <ListItemIcon><LogoutIcon fontSize="small" color="error" /></ListItemIcon>
               {t('common.logout')}
