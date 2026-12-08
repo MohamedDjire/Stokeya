@@ -68,6 +68,9 @@ export const registerThunk = createAsyncThunk(
       shop_slug?: string;
       wave_number?: string;
       orange_money_number?: string;
+      mobile_money_operator?: string;
+      mobile_money_number?: string;
+      country?: string;
       payment_timing?: string;
     },
     { rejectWithValue },

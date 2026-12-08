@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -12,9 +12,12 @@ import { fetchMe, updateProfile } from '../api/auth';
 import { cacheUser } from '../api/client';
 import { fetchCompany, updateCompany, uploadCompanyLogo, type Company } from '../api/company';
 import CompanyAvatar from '../components/brand/CompanyAvatar';
+import PickerField from '../components/ui/PickerField';
+import { COUNTRIES, OPERATORS, knownCountry } from '../payments/operators';
 import { AssistantGlyph } from '../components/brand/AssistantMark';
 import { pickPhotos } from '../utils/pickImage';
 import { tap } from '../utils/haptics';
+import { registerForOrderPush, sendTestNotification, type PushStatus } from '../orders/push';
 import { getApiErrorMessage } from '../api/errors';
 import { PERMISSION_LABELS } from '../utils/permissions';
 import { confirmAsync } from '../utils/alert';
@@ -35,7 +38,7 @@ export default function ProfileScreen() {
   }), [user]);
   const [profile, setProfile] = useState(initialProfile);
   const [company, setCompany] = useState<Company | null>(null);
-  const [companyForm, setCompanyForm] = useState({ name: '', phone: '', address: '', currency: 'XOF', tax_rate: '0' });
+  const [companyForm, setCompanyForm] = useState({ name: '', phone: '', address: '', country: 'SN', currency: 'XOF', tax_rate: '0' });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<null | 'profile' | 'company' | 'logo'>(null);
   const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
@@ -44,7 +47,7 @@ export default function ProfileScreen() {
     fetchCompany()
       .then((c) => {
         setCompany(c);
-        setCompanyForm({ name: c.name, phone: c.phone || '', address: c.address || '', currency: c.currency || 'XOF', tax_rate: String(c.tax_rate ?? '0') });
+        setCompanyForm({ name: c.name, phone: c.phone || '', address: c.address || '', country: knownCountry(c.country) || 'SN', currency: c.currency || 'XOF', tax_rate: String(c.tax_rate ?? '0') });
       })
       .catch(() => undefined)
       .finally(() => setLoading(false));
@@ -74,6 +77,7 @@ export default function ProfileScreen() {
         name: companyForm.name.trim(),
         phone: companyForm.phone.trim(),
         address: companyForm.address.trim(),
+        country: companyForm.country,
         currency: companyForm.currency.trim() || 'XOF',
         tax_rate: companyForm.tax_rate || '0',
       }));
@@ -124,6 +128,15 @@ export default function ProfileScreen() {
 
   const permissions = user?.permissions || [];
 
+  const [push, setPush] = useState<PushStatus | null>(null);
+  const testNotifications = async () => {
+    tap();
+    const status = await registerForOrderPush();
+    setPush(status);
+    const sent = await sendTestNotification().catch(() => false);
+    if (!sent) setPush({ ok: false, message: 'Autorisez les notifications de Stokeya dans les réglages du téléphone.' });
+  };
+
   return (
     <Page keyboard header={<PageHeader title="Mon compte" subtitle={user?.email} />}>
       <Card style={styles.identity}>
@@ -167,6 +180,14 @@ export default function ProfileScreen() {
           <Field label="Nom de l’entreprise" value={companyForm.name} editable={isAdmin} onChangeText={(v) => setCompanyForm({ ...companyForm, name: v })} />
           <Field label="Téléphone" keyboardType="phone-pad" value={companyForm.phone} editable={isAdmin} onChangeText={(v) => setCompanyForm({ ...companyForm, phone: v })} />
           <Field label="Adresse" value={companyForm.address} editable={isAdmin} onChangeText={(v) => setCompanyForm({ ...companyForm, address: v })} />
+          <PickerField
+            label="Pays (opérateurs Mobile Money proposés)"
+            value={companyForm.country}
+            disabled={!isAdmin}
+            searchable
+            onChange={(v) => { if (v) setCompanyForm({ ...companyForm, country: String(v) }); }}
+            options={COUNTRIES.map((c) => ({ value: c.code, label: `${c.flag}  ${c.name}`, subtitle: c.operators.map((o) => OPERATORS[o].label).join(' · ') }))}
+          />
           <Row>
             <Field label="Devise" value={companyForm.currency} editable={isAdmin} onChangeText={(v) => setCompanyForm({ ...companyForm, currency: v.toUpperCase() })} containerStyle={{ flex: 1 }} />
             <Field label="TVA" keyboardType="decimal-pad" suffix="%" value={companyForm.tax_rate} editable={isAdmin} onChangeText={(v) => setCompanyForm({ ...companyForm, tax_rate: v })} containerStyle={{ flex: 1 }} />
@@ -186,6 +207,14 @@ export default function ProfileScreen() {
           <Text style={styles.muted}>Aucune autorisation spécifique. Demandez à votre administrateur.</Text>
         )}
       </FormSection>
+
+      {Platform.OS !== 'web' ? (
+        <FormSection icon="bell-ring-outline" title="Notifications" summary="Alerte sonore à chaque commande">
+          <Text style={styles.body}>Une notification avec son arrive à chaque nouvelle commande, même quand l’app est fermée. Elle reste affichée tant que vous ne l’effacez pas.</Text>
+          {push ? <View style={{ marginTop: spacing.sm }}><Notice tone={push.ok ? 'success' : 'warning'} message={push.message} /></View> : null}
+          <Button label="Tester les notifications" icon="bell-ring-outline" variant="secondary" onPress={() => void testNotifications()} style={{ marginTop: spacing.md }} />
+        </FormSection>
+      ) : null}
 
       <SectionHeader title="Raccourcis" />
       <View style={styles.links}>

@@ -92,11 +92,15 @@ def notify_new_shop_order(order):
     )
     try:
         from .push import send_push_to_users
+        from shops.models import ShopOrder
+        # Pastille sur l'icône de l'app : nombre de commandes en attente de validation.
+        pending = ShopOrder.objects.filter(company=order.company, status='pending').count()
         send_push_to_users(
             recipients,
             title=f'🛍️ {title}',
             body=message,
-            data={**data, 'type': 'shop_order'},
+            data={**data, 'type': 'shop_order', 'pending': pending},
+            badge=pending,
         )
     except Exception:
         pass

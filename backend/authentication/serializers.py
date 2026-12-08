@@ -107,6 +107,8 @@ class RegisterSerializer(serializers.Serializer):
         choices=MobileMoneyOperator.choices, required=False, allow_blank=True, default='',
     )
     mobile_money_number = serializers.CharField(max_length=30, required=False, allow_blank=True, default='')
+    # Pays détecté à l'inscription (code ISO à 2 lettres : CI, SN, ML…).
+    country = serializers.CharField(max_length=2, required=False, allow_blank=True, default='')
     payment_timing = serializers.ChoiceField(
         choices=[
             ('on_delivery', 'À la livraison'),
@@ -148,12 +150,14 @@ class RegisterSerializer(serializers.Serializer):
         if city and city not in address:
             full_address = f'{address}, {city}'.strip(', ')
 
+        country = (validated_data.get('country') or '').strip().upper()
         company = Company.objects.create(
             name=company_name,
             slug=self._unique_slug(company_name),
             email=email,
             phone=phone,
             address=full_address,
+            **({'country': country} if len(country) == 2 and country.isalpha() else {}),
         )
 
         user = User.objects.create_user(

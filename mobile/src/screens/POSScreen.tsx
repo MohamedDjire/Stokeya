@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { FlatList, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import OperatorLogo from '../components/brand/OperatorLogo';
+import { OPERATORS, countryInfo } from '../payments/operators';
+import { useCompanyCountry } from '../utils/companyCountry';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Print from 'expo-print';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -70,6 +72,7 @@ export default function POSScreen() {
   const [customerSearch, setCustomerSearch] = useState('');
   const [payOpen, setPayOpen] = useState(false);
   const [payMethod, setPayMethod] = useState<PayMethod>('cash');
+  const companyCountry = useCompanyCountry();
   const [received, setReceived] = useState('');
   const [openingBalance, setOpeningBalance] = useState('');
   const [registerBusy, setRegisterBusy] = useState(false);
@@ -247,7 +250,7 @@ export default function POSScreen() {
       resetSale();
       if (payMethod === 'mobile_money') {
         const url = webPaymentUrl(`/payment/sale/${sale.id}`);
-        Alert.alert('Paiement Mobile Money', `Vente ${sale.reference} créée. Ouvrez le paiement (Wave, Orange Money, MTN, Moov, carte) pour le client.`, [
+        Alert.alert('Paiement Mobile Money', `Vente ${sale.reference} créée. Ouvrez le paiement mobile money ou carte pour le client.`, [
           { text: 'Plus tard', style: 'cancel' },
           {
             text: 'Ouvrir le paiement',
@@ -599,11 +602,11 @@ export default function POSScreen() {
         ) : (
           <View style={styles.mmBox}>
             <View style={styles.mmLogos}>
-              {(['wave', 'orange_money', 'mtn_money', 'moov_money', 'free_money', 'card'] as const).map((c) => (
+              {[...countryInfo(companyCountry).operators, 'card' as const].map((c) => (
                 <OperatorLogo key={c} code={c} size={36} />
               ))}
             </View>
-            <Text style={styles.mmText}>La vente est créée, puis la page de paiement sécurisée s’ouvre : le client paie avec Wave, Orange Money, MTN, Moov ou par carte.</Text>
+            <Text style={styles.mmText}>La vente est créée, puis la page de paiement sécurisée s’ouvre : le client paie avec {countryInfo(companyCountry).operators.map((o) => OPERATORS[o].label).join(', ')} ou par carte.</Text>
           </View>
         )}
       </Sheet>

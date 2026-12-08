@@ -1,8 +1,6 @@
 """Envoi des notifications push vers les téléphones (service Expo Push)."""
 
 import logging
-import threading
-
 import requests
 
 from .models import PushDevice
@@ -25,7 +23,7 @@ def _send(messages, tokens):
                 EXPO_PUSH_URL,
                 json=chunk,
                 headers={'Accept': 'application/json', 'Content-Type': 'application/json'},
-                timeout=10,
+                timeout=6,
             )
             tickets = resp.json().get('data', []) if resp.ok else []
         except Exception:  # réseau : on ne bloque jamais l'appelant
@@ -41,8 +39,17 @@ def _send(messages, tokens):
             PushDevice.objects.filter(token__in=dead).update(is_active=False)
 
 
-def send_push_to_users(users, *, title, body, data=None, channel='orders'):
-    """Envoie une notification push à tous les téléphones actifs des utilisateurs (en arrière-plan)."""
+# Canal Android des commandes (son « commande ») et son iOS : doivent correspondre à l'app mobile.
+ORDERS_CHANNEL = 'commandes'
+ORDERS_SOUND = 'commande.wav'
+
+
+def send_push_to_users(users, *, title, body, data=None, channel=ORDERS_CHANNEL, badge=None, sound=ORDERS_SOUND):
+    """Envoie une notification push à tous les téléphones actifs des utilisateurs.
+
+    L'envoi est fait tout de suite (délai court) : sur l'hébergement Passenger, un fil
+    d'exécution lancé après la réponse peut être interrompu et la notification perdue.
+    """
     user_ids = [u.pk for u in users]
     if not user_ids:
         return
@@ -59,10 +66,11 @@ def send_push_to_users(users, *, title, body, data=None, channel='orders'):
             'title': title,
             'body': body,
             'data': data or {},
-            'sound': 'default',
+            'sound': sound or 'default',
             'priority': 'high',
             'channelId': channel,
+            **({'badge': int(badge)} if badge is not None else {}),
         }
         for token in tokens
     ]
-    threading.Thread(target=_send, args=(messages, tokens), daemon=True).start()
+    _send(messages, tokens)

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link as RouterLink, Navigate } from 'react-router-dom';
 import {
   Alert,
@@ -17,7 +17,8 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import AuthShell from '../components/AuthShell';
 import OperatorLogo from '../components/OperatorLogo';
-import { MOBILE_MONEY_CHOICES, OPERATORS, type OperatorCode } from '../payments/operators';
+import { COUNTRIES, OPERATORS, countryInfo, hasWave, knownCountry, mobileMoneyFor, type OperatorCode } from '../payments/operators';
+import { countryFromIp } from '../utils/detectCountry';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { clearError, registerThunk } from '../store/authSlice';
 import { useLocale } from '../locale/useLocale';
@@ -49,11 +50,35 @@ export default function RegisterPage() {
     wave_number: '',
     mobile_money_operator: '',
     mobile_money_number: '',
+    country: '',
     payment_timing: 'on_delivery',
     password: '',
     password_confirm: '',
   });
   const [localError, setLocalError] = useState<string | null>(null);
+  const [autoDetected, setAutoDetected] = useState(false);
+
+  // Pays de l'utilisateur détecté dès l'ouverture : seuls ses opérateurs sont proposés.
+  useEffect(() => {
+    let alive = true;
+    countryFromIp().then((code) => {
+      const c = knownCountry(code);
+      if (!alive || !c) return;
+      setAutoDetected(true);
+      setForm((prev) => (prev.country ? prev : { ...prev, country: c }));
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+
+  const country = countryInfo(form.country);
+  const waveHere = hasWave(country.code);
+  const operators = mobileMoneyFor(country.code);
+  const changeCountry = (code: string) => setForm((prev) => ({
+    ...prev,
+    country: code,
+    wave_number: hasWave(code) ? prev.wave_number : '',
+    mobile_money_operator: mobileMoneyFor(code).includes(prev.mobile_money_operator as OperatorCode) ? prev.mobile_money_operator : '',
+  }));
 
   const steps = [tr('Entreprise'), tr('Compte personnel')];
 
@@ -77,7 +102,7 @@ export default function RegisterPage() {
       return false;
     }
     if (form.payment_timing === 'before_delivery' && !form.wave_number.trim() && !form.mobile_money_number.trim()) {
-      setLocalError(tr('Le paiement avant livraison demande un numéro Wave ou Mobile Money.'));
+      setLocalError(tr(waveHere ? 'Le paiement avant livraison demande un numéro Wave ou Mobile Money.' : 'Le paiement avant livraison demande un numéro Mobile Money.'));
       return false;
     }
     return true;
@@ -120,7 +145,7 @@ export default function RegisterPage() {
       return;
     }
     if (!validateStep2()) return;
-    dispatch(registerThunk(form));
+    dispatch(registerThunk({ ...form, country: country.code }));
   };
 
   return (
@@ -191,15 +216,33 @@ export default function RegisterPage() {
               <Typography variant="subtitle2" sx={{ color: '#0B1F3A', fontWeight: 700, pt: 0.5 }}>
                 {tr('Paiements boutique (optionnel)')}
               </Typography>
-              <TextField
-                label={tr('Numéro Wave')}
-                value={form.wave_number}
-                onChange={set('wave_number')}
-                fullWidth
-                placeholder="77 XXX XX XX"
-                sx={fieldSx}
-                InputProps={{ startAdornment: <OperatorLogo code="wave" size={28} sx={{ mr: 1.25 }} /> }}
-              />
+              {autoDetected ? (
+                <Stack direction="row" spacing={1.5} alignItems="center" sx={{ p: 1.5, borderRadius: 2, border: '1px solid', borderColor: 'primary.main', bgcolor: 'rgba(13,148,136,0.06)' }}>
+                  <Box sx={{ fontSize: 26, lineHeight: 1 }}>{country.flag}</Box>
+                  <Box sx={{ flex: 1 }}>
+                    <Typography sx={{ fontWeight: 700, fontSize: 14 }}>{country.name}</Typography>
+                    <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>{tr('Pays détecté automatiquement')}</Typography>
+                  </Box>
+                  <Typography sx={{ fontWeight: 700, color: 'primary.dark' }}>{country.dial}</Typography>
+                </Stack>
+              ) : (
+                <TextField select label={tr('Votre pays')} value={country.code} onChange={(e) => changeCountry(e.target.value)} fullWidth sx={fieldSx}>
+                  {COUNTRIES.map((c) => (
+                    <MenuItem key={c.code} value={c.code}>{c.flag}&nbsp;&nbsp;{c.name}</MenuItem>
+                  ))}
+                </TextField>
+              )}
+              {waveHere ? (
+                <TextField
+                  label={tr('Numéro Wave')}
+                  value={form.wave_number}
+                  onChange={set('wave_number')}
+                  fullWidth
+                  placeholder={`${country.dial} …`}
+                  sx={fieldSx}
+                  InputProps={{ startAdornment: <OperatorLogo code="wave" size={28} sx={{ mr: 1.25 }} /> }}
+                />
+              ) : null}
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                 <TextField
                   select
@@ -226,13 +269,10 @@ export default function RegisterPage() {
                   <MenuItem value="">
                     <em>{tr('Aucun')}</em>
                   </MenuItem>
-                  {MOBILE_MONEY_CHOICES.map((code) => (
+                  {operators.map((code) => (
                     <MenuItem key={code} value={code} sx={{ gap: 1.5, py: 1 }}>
                       <OperatorLogo code={code} size={32} />
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography sx={{ fontWeight: 600, fontSize: 14 }}>{OPERATORS[code].label}</Typography>
-                        <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{OPERATORS[code].countries}</Typography>
-                      </Box>
+                      <Typography sx={{ fontWeight: 600, fontSize: 14 }}>{OPERATORS[code].label}</Typography>
                     </MenuItem>
                   ))}
                 </TextField>
@@ -244,7 +284,7 @@ export default function RegisterPage() {
                   onChange={set('mobile_money_number')}
                   fullWidth
                   disabled={!form.mobile_money_operator}
-                  placeholder="07 XX XX XX XX"
+                  placeholder={`${country.dial} …`}
                   sx={{ ...fieldSx, flex: 1 }}
                 />
               </Stack>

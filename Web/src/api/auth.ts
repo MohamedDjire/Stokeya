@@ -192,6 +192,7 @@ export async function register(payload: {
   orange_money_number?: string;
   mobile_money_operator?: string;
   mobile_money_number?: string;
+  country?: string;
   payment_timing?: string;
 }) {
   const { data } = await api.post('/auth/register/', payload);

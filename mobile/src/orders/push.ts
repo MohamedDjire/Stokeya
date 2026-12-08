@@ -17,7 +17,11 @@ type NotificationsModule = typeof import('expo-notifications');
 const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 const supported = Platform.OS !== 'web' && !(isExpoGo && Platform.OS === 'android');
 const TOKEN_KEY = 'stokeya.pushToken';
-export const ORDERS_CHANNEL = 'orders';
+/** Canal Android des commandes : son « commande », priorité maximale (doit correspondre au serveur). */
+export const ORDERS_CHANNEL = 'commandes';
+const ORDERS_SOUND = 'commande.wav';
+/** Ancien canal (son par défaut) remplacé par « commandes » : un canal Android ne peut pas changer de son. */
+const LEGACY_CHANNEL = 'orders';
 
 let mod: NotificationsModule | null = null;
 function N(): NotificationsModule | null {
@@ -74,13 +78,16 @@ export function setupNotifications(): () => void {
   if (Platform.OS === 'android') {
     void Notifications.setNotificationChannelAsync(ORDERS_CHANNEL, {
       name: 'Commandes en ligne',
-      description: 'Alerte à chaque nouvelle commande de votre boutique.',
+      description: 'Alerte sonore à chaque nouvelle commande de votre boutique.',
       importance: Notifications.AndroidImportance.MAX,
       vibrationPattern: [0, 300, 200, 300],
+      enableVibrate: true,
       lightColor: '#0D9488',
-      sound: 'default',
+      sound: ORDERS_SOUND,
+      showBadge: true,
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
     }).catch(() => undefined);
+    void Notifications.deleteNotificationChannelAsync(LEGACY_CHANNEL).catch(() => undefined);
   }
 
   const sub = Notifications.addNotificationResponseReceivedListener((response) => {
@@ -103,23 +110,73 @@ export function setupNotifications(): () => void {
   return () => sub.remove();
 }
 
+export type PushStatus = { ok: boolean; message: string };
+
+let lastStatus: PushStatus = { ok: false, message: 'Pas encore vérifié.' };
+
+/** État de l'inscription aux notifications (affiché dans « Mon compte »). */
+export function pushStatus(): PushStatus {
+  return lastStatus;
+}
+
 /** Demande la permission et inscrit ce téléphone aux alertes de commandes. */
-export async function registerForOrderPush(): Promise<void> {
+export async function registerForOrderPush(): Promise<PushStatus> {
   const Notifications = N();
-  if (!Notifications) return;
+  if (!Notifications) {
+    lastStatus = { ok: false, message: 'Notifications non disponibles sur cet appareil.' };
+    return lastStatus;
+  }
   try {
     let { status } = await Notifications.getPermissionsAsync();
     if (status !== 'granted') ({ status } = await Notifications.requestPermissionsAsync());
-    if (status !== 'granted') return;
+    if (status !== 'granted') {
+      lastStatus = { ok: false, message: 'Notifications refusées : autorisez-les dans les réglages du téléphone (Applications → Stokeya → Notifications).' };
+      return lastStatus;
+    }
     const pid = projectId();
-    if (!pid) return; // pas encore de projet EAS (eas init) : alertes in-app uniquement
+    if (!pid) {
+      lastStatus = { ok: false, message: 'Projet Expo non configuré.' };
+      return lastStatus;
+    }
     const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId: pid });
-    if (!token) return;
+    if (!token) {
+      lastStatus = { ok: false, message: 'Jeton de notification indisponible.' };
+      return lastStatus;
+    }
     await api.post('/notifications/push-devices/', { token, platform: Platform.OS });
     await AsyncStorage.setItem(TOKEN_KEY, token);
-  } catch {
-    // Pas de réseau / refus : on réessaiera au prochain démarrage.
+    lastStatus = { ok: true, message: 'Ce téléphone reçoit les nouvelles commandes, même app fermée.' };
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    lastStatus = {
+      ok: false,
+      message: /firebase|fcm|google/i.test(raw)
+        ? 'Notifications app fermée pas encore activées (configuration Firebase manquante dans cette version).'
+        : 'Inscription aux notifications impossible pour le moment (réseau ?). Nouvel essai au prochain démarrage.',
+    };
   }
+  return lastStatus;
+}
+
+/** Notification locale d'essai : vérifie le son, la bannière et le canal « Commandes ». */
+export async function sendTestNotification(): Promise<boolean> {
+  const Notifications = N();
+  if (!Notifications) return false;
+  let { status } = await Notifications.getPermissionsAsync();
+  if (status !== 'granted') ({ status } = await Notifications.requestPermissionsAsync());
+  if (status !== 'granted') return false;
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: '🛍️ Test Stokeya',
+      body: 'Voici le son et l’alerte d’une nouvelle commande.',
+      sound: ORDERS_SOUND,
+      data: { type: 'test' },
+    },
+    trigger: Platform.OS === 'android'
+      ? { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 2, channelId: ORDERS_CHANNEL }
+      : { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 2 },
+  });
+  return true;
 }
 
 /** À la déconnexion : ce téléphone ne reçoit plus les commandes de ce compte. */

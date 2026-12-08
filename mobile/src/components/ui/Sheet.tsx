@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useBottomInset } from '../../hooks/useBottomInset';
 import { IconAction } from './Page';
 import { colors, radius, spacing, type } from '../../theme/colors';
 
@@ -19,7 +19,7 @@ export default function Sheet({
   footer?: ReactNode;
   scroll?: boolean;
 }) {
-  const insets = useSafeAreaInsets();
+  const bottomInset = useBottomInset();
   return (
     <Modal
       visible={visible}
@@ -31,7 +31,7 @@ export default function Sheet({
       <KeyboardAvoidingView style={styles.wrap} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable style={styles.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="Fermer" />
         <View
-          style={[styles.sheet, { paddingBottom: (footer ? 0 : spacing.lg) + insets.bottom }]}
+          style={[styles.sheet, { paddingBottom: (footer ? 0 : spacing.lg) + bottomInset }]}
           accessibilityViewIsModal
         >
           <View style={styles.handle} />
@@ -54,7 +54,7 @@ export default function Sheet({
             <View style={[styles.body, styles.bodyContent]}>{children}</View>
           )}
           {footer ? (
-            <View style={[styles.footer, { paddingBottom: spacing.md + insets.bottom }]}>{footer}</View>
+            <View style={[styles.footer, { paddingBottom: spacing.md + bottomInset }]}>{footer}</View>
           ) : null}
         </View>
       </KeyboardAvoidingView>

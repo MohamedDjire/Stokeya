@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { Animated, Easing, Keyboard, Platform, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useBottomInset } from '../hooks/useBottomInset';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { colors, shadow } from '../theme/colors';
 import { tap } from '../utils/haptics';
@@ -26,7 +26,7 @@ const CENTER = 58;
  * onglet à l'autre, icônes qui rebondissent, et bouton « Caisse » central en relief.
  */
 export default function TabBar({ state, navigation, meta }: BottomTabBarProps & { meta: Record<string, TabMeta> }) {
-  const insets = useSafeAreaInsets();
+  const bottomInset = useBottomInset(10);
   const [width, setWidth] = useState(0);
   const [hidden, setHidden] = useState(false);
   const count = state.routes.length;
@@ -52,7 +52,7 @@ export default function TabBar({ state, navigation, meta }: BottomTabBarProps & 
   const pillW = Math.min(slot - 12, 76);
 
   return (
-    <View style={[styles.outer, { paddingBottom: Math.max(insets.bottom, 10) }]} pointerEvents="box-none">
+    <View style={[styles.outer, { paddingBottom: bottomInset }]} pointerEvents="box-none">
       <View
         style={[styles.bar, shadow(3)]}
         onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}

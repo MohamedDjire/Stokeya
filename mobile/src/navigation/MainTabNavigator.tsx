@@ -12,6 +12,8 @@ import TabBar from './TabBar';
 import type { AppStackParamList, MainTabParamList } from './types';
 import { refreshSubscriptionLock, setRenewHandler } from '../subscription/lock';
 import { useOrders } from '../orders/OrdersProvider';
+import { useAppSelector } from '../store/hooks';
+import { syncCompanyCountryOnce } from '../utils/companyCountry';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
@@ -28,6 +30,9 @@ const TABS: Array<{ name: keyof MainTabParamList; label: string; icon: IconName;
 export default function MainTabNavigator() {
   const navigation = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
   const { pendingCount } = useOrders();
+  const user = useAppSelector((st) => st.auth.user);
+
+  useEffect(() => { void syncCompanyCountryOnce(user); }, [user]);
 
   useEffect(() => {
     void refreshSubscriptionLock();

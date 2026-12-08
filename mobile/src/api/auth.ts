@@ -162,6 +162,8 @@ export async function register(payload: {
   wave_number?: string;
   mobile_money_operator?: string;
   mobile_money_number?: string;
+  /** Pays détecté (CI, SN…) : enregistré sur l'entreprise. */
+  country?: string;
   orange_money_number?: string;
   payment_timing?: string;
 }) {

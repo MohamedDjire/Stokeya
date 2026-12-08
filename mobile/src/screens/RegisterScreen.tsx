@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { TextInput } from 'react-native-paper';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -7,7 +7,8 @@ import { Button, Notice, Segmented } from '../components/ui/kit';
 import { Field, Row } from '../components/ui/forms';
 import PickerField from '../components/ui/PickerField';
 import OperatorLogo from '../components/brand/OperatorLogo';
-import { MOBILE_MONEY_CHOICES, OPERATORS } from '../payments/operators';
+import { COUNTRIES, OPERATORS, countryInfo, hasWave, mobileMoneyFor } from '../payments/operators';
+import { detectCountry } from '../utils/detectCountry';
 import { register } from '../api/auth';
 import { getApiErrorMessage } from '../api/errors';
 import { colors, radius, spacing, type } from '../theme/colors';
@@ -32,6 +33,7 @@ const initial = {
   wave_number: '',
   mobile_money_operator: '',
   mobile_money_number: '',
+  country: '',
   payment_timing: 'on_delivery' as 'on_delivery' | 'before_delivery' | 'both',
   password: '',
   password_confirm: '',
@@ -60,6 +62,33 @@ export default function RegisterScreen({ navigation }: Props) {
 
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
+  const [detecting, setDetecting] = useState(true);
+  const [autoDetected, setAutoDetected] = useState(false);
+
+  // Pays de l'utilisateur, détecté dès l'ouverture de l'inscription.
+  useEffect(() => {
+    let alive = true;
+    detectCountry()
+      .then((code) => {
+        if (!alive || !code) return;
+        setAutoDetected(true);
+        setForm((prev) => (prev.country ? prev : { ...prev, country: code }));
+      })
+      .finally(() => { if (alive) setDetecting(false); });
+    return () => { alive = false; };
+  }, []);
+
+  const country = countryInfo(form.country);
+  const waveHere = hasWave(country.code);
+  const operators = mobileMoneyFor(country.code);
+
+  /** Changer de pays retire les choix qui n'existent pas dans le nouveau pays. */
+  const changeCountry = (code: string) => setForm((prev) => ({
+    ...prev,
+    country: code,
+    wave_number: hasWave(code) ? prev.wave_number : '',
+    mobile_money_operator: mobileMoneyFor(code).includes(prev.mobile_money_operator as never) ? prev.mobile_money_operator : '',
+  }));
 
   const errors = {
     company_name: !form.company_name.trim() ? 'Indiquez le nom de votre entreprise.' : null,
@@ -78,7 +107,7 @@ export default function RegisterScreen({ navigation }: Props) {
 
   const submit = async () => {
     if (form.payment_timing === 'before_delivery' && !form.wave_number.trim() && !form.mobile_money_number.trim()) {
-      setError('Le paiement avant livraison demande un numéro Wave ou Mobile Money.');
+      setError(waveHere ? 'Le paiement avant livraison demande un numéro Wave ou Mobile Money.' : 'Le paiement avant livraison demande un numéro Mobile Money.');
       return;
     }
     if (form.mobile_money_number.trim() && !form.mobile_money_operator) {
@@ -88,7 +117,7 @@ export default function RegisterScreen({ navigation }: Props) {
     setLoading(true);
     setError('');
     try {
-      await register({ ...form, email: form.email.trim().toLowerCase(), company_name: form.company_name.trim() });
+      await register({ ...form, country: country.code, email: form.email.trim().toLowerCase(), company_name: form.company_name.trim() });
       hapticSuccess();
       Alert.alert('Bienvenue sur Stokeya 🎉', 'Votre entreprise est créée. Connectez-vous pour commencer.', [
         { text: 'Se connecter', onPress: () => navigation.navigate('Login') },
@@ -199,6 +228,30 @@ export default function RegisterScreen({ navigation }: Props) {
             style={{ marginBottom: spacing.md }}
           />
           <Text style={styles.label}>Encaissements mobiles</Text>
+          {autoDetected ? (
+            // Pays détecté : verrouillé, seuls ses opérateurs sont proposés.
+            <View style={styles.countryRow} accessible accessibilityLabel={`Pays : ${country.name}, détecté automatiquement`}>
+              <Text style={styles.countryFlag}>{country.flag}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.payTitle}>{country.name}</Text>
+                <Text style={styles.paySub}>Pays détecté automatiquement</Text>
+              </View>
+              <Text style={styles.countryDial}>{country.dial}</Text>
+            </View>
+          ) : (
+          <PickerField
+            label={detecting ? 'Pays · détection…' : 'Votre pays'}
+            value={country.code}
+            onChange={(v) => { if (v) changeCountry(String(v)); }}
+            searchable
+            options={COUNTRIES.map((c) => ({
+              value: c.code,
+              label: `${c.flag}  ${c.name}`,
+              subtitle: c.operators.map((o) => OPERATORS[o].label).join(' · '),
+            }))}
+          />
+          )}
+          {waveHere ? (
           <View style={styles.payCard}>
             <View style={styles.payHead}>
               <OperatorLogo code="wave" size={34} />
@@ -207,8 +260,9 @@ export default function RegisterScreen({ navigation }: Props) {
                 <Text style={styles.paySub}>Numéro qui reçoit les paiements Wave</Text>
               </View>
             </View>
-            <Field label="Numéro Wave" value={form.wave_number} onChangeText={(v) => set('wave_number', v)} keyboardType="phone-pad" autoComplete="tel" containerStyle={styles.payField} />
+            <Field label="Numéro Wave" value={form.wave_number} onChangeText={(v) => set('wave_number', v)} keyboardType="phone-pad" autoComplete="tel" containerStyle={styles.payField} left={<TextInput.Affix text={country.dial} />} />
           </View>
+          ) : null}
           <View style={styles.payCard}>
             <View style={styles.payHead}>
               {form.mobile_money_operator ? (
@@ -218,7 +272,7 @@ export default function RegisterScreen({ navigation }: Props) {
               )}
               <View style={{ flex: 1 }}>
                 <Text style={styles.payTitle}>Mobile Money</Text>
-                <Text style={styles.paySub}>Orange Money, MTN, Moov, Free, Airtel…</Text>
+                <Text style={styles.paySub}>{operators.map((o) => OPERATORS[o].label).join(', ')}</Text>
               </View>
             </View>
             <PickerField
@@ -227,10 +281,10 @@ export default function RegisterScreen({ navigation }: Props) {
               value={form.mobile_money_operator || null}
               onChange={(v) => set('mobile_money_operator', (v || '') as string)}
               allowClear
-              options={MOBILE_MONEY_CHOICES.map((code) => ({
+              options={operators.map((code) => ({
                 value: code,
                 label: OPERATORS[code].label,
-                subtitle: OPERATORS[code].countries,
+                subtitle: country.name,
                 leading: <OperatorLogo code={code} size={40} />,
               }))}
             />
@@ -240,6 +294,7 @@ export default function RegisterScreen({ navigation }: Props) {
               onChangeText={(v) => set('mobile_money_number', v)}
               keyboardType="phone-pad"
               containerStyle={styles.payField}
+              left={<TextInput.Affix text={country.dial} />}
             />
           </View>
           <Button label="Créer mon entreprise" icon="check" size="lg" onPress={() => void submit()} loading={loading} />
@@ -263,6 +318,12 @@ const styles = StyleSheet.create({
   payTitle: { ...type.bodyStrong, color: colors.text },
   paySub: { ...type.small, color: colors.textMuted },
   payField: { marginBottom: 0 },
+  countryRow: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 2, padding: spacing.md, marginBottom: spacing.md,
+    borderRadius: radius.lg, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.primarySoft,
+  },
+  countryFlag: { fontSize: 28 },
+  countryDial: { ...type.bodyStrong, color: colors.primaryDark },
   strength: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: -spacing.xs, marginBottom: spacing.md },
   strengthTrack: { flex: 1, height: 6, borderRadius: radius.pill, backgroundColor: colors.border, overflow: 'hidden' },
   strengthFill: { height: '100%', borderRadius: radius.pill },

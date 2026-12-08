@@ -8,7 +8,8 @@ import { Button, Chip, ChipRow, EmptyState, LoadingView, Notice, Segmented } fro
 import { Field, FormSection, SwitchRow } from '../components/ui/forms';
 import PickerField from '../components/ui/PickerField';
 import OperatorLogo from '../components/brand/OperatorLogo';
-import { MOBILE_MONEY_CHOICES, OPERATORS } from '../payments/operators';
+import { OPERATORS, countryInfo, knownCountry, mobileMoneyFor } from '../payments/operators';
+import { fetchCompany } from '../api/company';
 import {
   fetchOnlineShop,
   removeOnlineShopImage,
@@ -149,6 +150,14 @@ export default function OnlineShopScreen() {
 
   useEffect(() => { void load(); }, [load]);
 
+  // Seuls les opérateurs du pays de l'entreprise sont proposés.
+  const [countryCode, setCountryCode] = useState('');
+  useEffect(() => { fetchCompany().then((c) => setCountryCode(knownCountry(c.country))).catch(() => undefined); }, []);
+  const country = countryInfo(countryCode);
+  const waveHere = country.operators.includes('wave');
+  const orangeHere = country.operators.includes('orange_money');
+  const otherOperators = mobileMoneyFor(country.code).filter((c) => c !== 'orange_money');
+
   const dirty = useMemo(() => Boolean(shop && form && JSON.stringify(toForm(shop)) !== JSON.stringify(form)), [shop, form]);
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((prev) => (prev ? { ...prev, [key]: value } : prev));
@@ -159,14 +168,17 @@ export default function OnlineShopScreen() {
     if (!form.name.trim()) e.name = 'Le nom de la boutique est obligatoire.';
     if (!phoneOk(form.phone)) e.phone = 'Numéro incomplet.';
     if (!phoneOk(form.whatsapp)) e.whatsapp = 'Numéro incomplet.';
-    if (form.accept_wave && !form.wave_number.trim()) e.wave_number = 'Indiquez le numéro Wave qui reçoit les paiements.';
-    if (form.accept_orange_money && !form.orange_money_number.trim()) e.orange_money_number = 'Indiquez le numéro Orange Money.';
-    if (!form.accept_cod && !form.accept_wave && !form.accept_orange_money) e.accept = 'Activez au moins un moyen de paiement.';
-    if (form.payment_timing === 'before_delivery' && !form.accept_wave && !form.accept_orange_money) {
-      e.payment_timing = 'Le paiement avant livraison demande Wave ou Orange Money.';
+    const wave = waveHere && form.accept_wave;
+    const orange = orangeHere && form.accept_orange_money;
+    const other = Boolean(form.mobile_money_operator && form.mobile_money_number.trim());
+    if (wave && !form.wave_number.trim()) e.wave_number = 'Indiquez le numéro Wave qui reçoit les paiements.';
+    if (orange && !form.orange_money_number.trim()) e.orange_money_number = 'Indiquez le numéro Orange Money.';
+    if (!form.accept_cod && !wave && !orange && !other) e.accept = 'Activez au moins un moyen de paiement.';
+    if (form.payment_timing === 'before_delivery' && !wave && !orange && !other) {
+      e.payment_timing = 'Le paiement avant livraison demande un numéro Mobile Money.';
     }
     return e;
-  }, [form]);
+  }, [form, waveHere, orangeHere]);
 
   const save = async () => {
     if (!form) return;
@@ -178,7 +190,12 @@ export default function OnlineShopScreen() {
     setSaving(true);
     setMessage(null);
     try {
-      const updated = await updateOnlineShop(form as unknown as Partial<OnlineShop>);
+      const updated = await updateOnlineShop({
+        ...form,
+        // Opérateurs absents du pays : désactivés sur la boutique.
+        accept_wave: waveHere && form.accept_wave,
+        accept_orange_money: orangeHere && form.accept_orange_money,
+      } as unknown as Partial<OnlineShop>);
       setShop(updated);
       setForm(toForm(updated));
       hapticSuccess();
@@ -392,7 +409,12 @@ export default function OnlineShopScreen() {
       <FormSection
         icon="cash-multiple"
         title="Paiement des clients"
-        summary={[form.accept_cod && 'Espèces', form.accept_wave && 'Wave', form.accept_orange_money && 'Orange Money'].filter(Boolean).join(' · ') || 'Aucun moyen actif'}
+        summary={[
+          form.accept_cod && 'Espèces',
+          waveHere && form.accept_wave && 'Wave',
+          orangeHere && form.accept_orange_money && 'Orange Money',
+          form.mobile_money_operator && form.mobile_money_number && OPERATORS[form.mobile_money_operator as keyof typeof OPERATORS]?.label,
+        ].filter(Boolean).join(' · ') || 'Aucun moyen actif'}
       >
         <Text style={styles.label}>Moment du paiement</Text>
         <Segmented
@@ -407,21 +429,23 @@ export default function OnlineShopScreen() {
         {errors.payment_timing ? <Text style={styles.error}>{errors.payment_timing}</Text> : null}
         <View style={{ height: spacing.md }} />
         <SwitchRow leading={<View style={styles.cod}><MaterialCommunityIcons name="cash" size={22} color={colors.success} /></View>} title="Espèces à la livraison" description="Le livreur encaisse à la remise." value={form.accept_cod} onValueChange={(v) => set('accept_cod', v)} />
-        <SwitchRow leading={<OperatorLogo code="wave" size={34} />} title="Wave" description="Le client envoie le montant sur votre numéro Wave." value={form.accept_wave} onValueChange={(v) => set('accept_wave', v)} />
-        {form.accept_wave ? <Field label="Numéro Wave" keyboardType="phone-pad" value={form.wave_number} onChangeText={(v) => set('wave_number', v)} error={errors.wave_number} /> : null}
-        <SwitchRow leading={<OperatorLogo code="orange_money" size={34} />} title="Orange Money" description="Le client envoie le montant sur votre numéro Orange Money." value={form.accept_orange_money} onValueChange={(v) => set('accept_orange_money', v)} />
-        {form.accept_orange_money ? <Field label="Numéro Orange Money" keyboardType="phone-pad" value={form.orange_money_number} onChangeText={(v) => set('orange_money_number', v)} error={errors.orange_money_number} /> : null}
-        <Text style={[styles.label, { marginTop: spacing.md }]}>Autre Mobile Money</Text>
+        {waveHere ? <SwitchRow leading={<OperatorLogo code="wave" size={34} />} title="Wave" description="Le client envoie le montant sur votre numéro Wave." value={form.accept_wave} onValueChange={(v) => set('accept_wave', v)} /> : null}
+        {waveHere && form.accept_wave ? <Field label="Numéro Wave" keyboardType="phone-pad" value={form.wave_number} onChangeText={(v) => set('wave_number', v)} error={errors.wave_number} /> : null}
+        {orangeHere ? <SwitchRow leading={<OperatorLogo code="orange_money" size={34} />} title="Orange Money" description="Le client envoie le montant sur votre numéro Orange Money." value={form.accept_orange_money} onValueChange={(v) => set('accept_orange_money', v)} /> : null}
+        {orangeHere && form.accept_orange_money ? <Field label="Numéro Orange Money" keyboardType="phone-pad" value={form.orange_money_number} onChangeText={(v) => set('orange_money_number', v)} error={errors.orange_money_number} /> : null}
+        {otherOperators.length ? (
+        <>
+        <Text style={[styles.label, { marginTop: spacing.md }]}>Autre Mobile Money · {country.flag} {country.name}</Text>
         <PickerField
           label="Opérateur"
           placeholder="MTN, Moov, Free, Airtel…"
           value={form.mobile_money_operator || null}
           onChange={(v) => set('mobile_money_operator', (v || '') as string)}
           allowClear
-          options={MOBILE_MONEY_CHOICES.filter((c) => c !== 'orange_money').map((code) => ({
+          options={otherOperators.map((code) => ({
             value: code,
             label: OPERATORS[code].label,
-            subtitle: OPERATORS[code].countries,
+            subtitle: country.name,
             leading: <OperatorLogo code={code} size={40} />,
           }))}
         />
@@ -432,6 +456,8 @@ export default function OnlineShopScreen() {
             value={form.mobile_money_number}
             onChangeText={(v) => set('mobile_money_number', v)}
           />
+        ) : null}
+        </>
         ) : null}
         {errors.accept ? <Text style={styles.error}>{errors.accept}</Text> : null}
       </FormSection>

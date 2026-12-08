@@ -16,6 +16,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CONTENT_MAX_WIDTH, TOUCH, colors, spacing, type } from '../../theme/colors';
 import { tap } from '../../utils/haptics';
+import { useBottomInset } from '../../hooks/useBottomInset';
 
 type IconName = ComponentProps<typeof MaterialCommunityIcons>['name'];
 
@@ -140,11 +141,11 @@ type PageProps = {
 export default function Page({
   header, children, scroll = true, refreshing, onRefresh, footer, contentStyle, keyboard = false,
 }: PageProps) {
-  const insets = useSafeAreaInsets();
+  const bottomInset = useBottomInset();
   const body = scroll ? (
     <ScrollView
       style={styles.flex}
-      contentContainerStyle={[styles.content, !footer && { paddingBottom: spacing.xl + insets.bottom }, contentStyle]}
+      contentContainerStyle={[styles.content, !footer && { paddingBottom: spacing.xl + bottomInset }, contentStyle]}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       refreshControl={onRefresh ? (
@@ -161,7 +162,7 @@ export default function Page({
     <>
       {body}
       {footer ? (
-        <View style={[styles.footer, { paddingBottom: spacing.md + insets.bottom }]}>
+        <View style={[styles.footer, { paddingBottom: spacing.md + bottomInset }]}>
           <View style={[styles.inner, styles.footerRow]}>{footer}</View>
         </View>
       ) : null}

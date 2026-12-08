@@ -52,3 +52,59 @@ export function operatorFor(codeOrLabel: string | null | undefined): Operator | 
   };
   return map[head] ? OPERATORS[map[head]] : null;
 }
+
+/* ───────────── Pays ───────────── */
+
+export type Country = {
+  code: string;
+  name: string;
+  flag: string;
+  dial: string;
+  /** Opérateurs disponibles dans le pays, Wave compris s'il y est présent. */
+  operators: OperatorCode[];
+};
+
+/** Pays couverts par le paiement Stokeya, avec uniquement leurs opérateurs. */
+export const COUNTRIES: Country[] = [
+  { code: 'CI', name: 'Côte d’Ivoire', flag: '🇨🇮', dial: '+225', operators: ['wave', 'orange_money', 'mtn_money', 'moov_money', 'djamo'] },
+  { code: 'SN', name: 'Sénégal', flag: '🇸🇳', dial: '+221', operators: ['wave', 'orange_money', 'free_money', 'wizall'] },
+  { code: 'ML', name: 'Mali', flag: '🇲🇱', dial: '+223', operators: ['wave', 'orange_money', 'moov_money'] },
+  { code: 'BF', name: 'Burkina Faso', flag: '🇧🇫', dial: '+226', operators: ['wave', 'orange_money', 'moov_money'] },
+  { code: 'BJ', name: 'Bénin', flag: '🇧🇯', dial: '+229', operators: ['mtn_money', 'moov_money', 'celtiis_cash'] },
+  { code: 'TG', name: 'Togo', flag: '🇹🇬', dial: '+228', operators: ['tmoney', 'moov_money'] },
+  { code: 'NE', name: 'Niger', flag: '🇳🇪', dial: '+227', operators: ['airtel_money', 'moov_money'] },
+  { code: 'GN', name: 'Guinée', flag: '🇬🇳', dial: '+224', operators: ['orange_money', 'mtn_money'] },
+  { code: 'CM', name: 'Cameroun', flag: '🇨🇲', dial: '+237', operators: ['orange_money', 'mtn_money'] },
+  { code: 'CD', name: 'RD Congo', flag: '🇨🇩', dial: '+243', operators: ['orange_money', 'airtel_money', 'mpesa'] },
+  { code: 'GH', name: 'Ghana', flag: '🇬🇭', dial: '+233', operators: ['mtn_money', 'airtel_money'] },
+  { code: 'NG', name: 'Nigeria', flag: '🇳🇬', dial: '+234', operators: ['mtn_money', 'airtel_money'] },
+  { code: 'KE', name: 'Kenya', flag: '🇰🇪', dial: '+254', operators: ['mpesa', 'airtel_money'] },
+  { code: 'TZ', name: 'Tanzanie', flag: '🇹🇿', dial: '+255', operators: ['mpesa', 'airtel_money'] },
+  { code: 'UG', name: 'Ouganda', flag: '🇺🇬', dial: '+256', operators: ['wave', 'mtn_money', 'airtel_money'] },
+  { code: 'RW', name: 'Rwanda', flag: '🇷🇼', dial: '+250', operators: ['mtn_money', 'airtel_money'] },
+  { code: 'ZM', name: 'Zambie', flag: '🇿🇲', dial: '+260', operators: ['mtn_money', 'airtel_money'] },
+  { code: 'MW', name: 'Malawi', flag: '🇲🇼', dial: '+265', operators: ['airtel_money'] },
+];
+
+export const DEFAULT_COUNTRY = 'SN';
+
+export function countryInfo(code: string | null | undefined): Country {
+  const c = (code || '').trim().toUpperCase();
+  return COUNTRIES.find((x) => x.code === c) || COUNTRIES.find((x) => x.code === DEFAULT_COUNTRY)!;
+}
+
+/** Wave est-il disponible dans ce pays ? */
+export function hasWave(code: string | null | undefined): boolean {
+  return countryInfo(code).operators.includes('wave');
+}
+
+/** Opérateurs proposés sous « Mobile Money » pour ce pays (Wave a son propre champ). */
+export function mobileMoneyFor(code: string | null | undefined): OperatorCode[] {
+  return countryInfo(code).operators.filter((o) => o !== 'wave');
+}
+
+/** Code pays reconnu (2 lettres, couvert par Stokeya) ou chaîne vide. */
+export function knownCountry(code: string | null | undefined): string {
+  const c = (code || '').trim().toUpperCase();
+  return COUNTRIES.some((x) => x.code === c) ? c : '';
+}

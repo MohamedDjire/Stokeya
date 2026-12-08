@@ -53,7 +53,8 @@ import {
   type OnlineShop,
 } from '../../api/sites';
 import OperatorLogo from '../OperatorLogo';
-import { MOBILE_MONEY_CHOICES, OPERATORS, type OperatorCode } from '../../payments/operators';
+import { OPERATORS, countryInfo, knownCountry, mobileMoneyFor, type OperatorCode } from '../../payments/operators';
+import { fetchCompany } from '../../api/company';
 import { useLocale } from '../../locale/useLocale';
 import ShopCoverEditor from './ShopCoverEditor';
 import { ACCEPTED_IMAGES, MAX_UPLOAD_BYTES, prepareImage } from './imageUpload';
@@ -240,6 +241,13 @@ export default function OnlineShopSettings({ shop, onShopChange }: Props) {
   const { tr } = useLocale();
   const [baseline, setBaseline] = useState<Form>(() => toForm(shop));
   const [form, setForm] = useState<Form>(() => toForm(shop));
+  // Seuls les opérateurs du pays de l'entreprise sont proposés.
+  const [countryCode, setCountryCode] = useState('');
+  useEffect(() => { fetchCompany().then((c) => setCountryCode(knownCountry(c.country))).catch(() => undefined); }, []);
+  const country = countryInfo(countryCode);
+  const waveHere = country.operators.includes('wave');
+  const orangeHere = country.operators.includes('orange_money');
+  const otherOperators = mobileMoneyFor(country.code).filter((c) => c !== 'orange_money');
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<FieldKey, string>>>({});
   const [toast, setToast] = useState<{ message: string; severity: 'success' | 'error'; action?: boolean; retry?: boolean } | null>(null);
@@ -272,11 +280,14 @@ export default function OnlineShopSettings({ shop, onShopChange }: Props) {
     const phoneOk = (v: string) => !v || v.replace(/\D/g, '').length >= 8;
     if (!phoneOk(f.phone)) e.phone = tr('Numéro incomplet.');
     if (!phoneOk(f.whatsapp)) e.whatsapp = tr('Numéro incomplet.');
-    if (f.accept_wave && !f.wave_number.trim()) e.wave_number = tr('Indiquez le numéro Wave qui reçoit les paiements.');
-    if (f.accept_orange_money && !f.orange_money_number.trim()) e.orange_money_number = tr('Indiquez le numéro Orange Money qui reçoit les paiements.');
-    if (!f.accept_cod && !f.accept_wave && !f.accept_orange_money) e.accept_cod = tr('Activez au moins un moyen de paiement.');
-    if (f.payment_timing === 'before_delivery' && !f.accept_wave && !f.accept_orange_money) {
-      e.payment_timing = tr('Le paiement avant livraison demande Wave ou Orange Money.');
+    const wave = waveHere && f.accept_wave;
+    const orange = orangeHere && f.accept_orange_money;
+    const other = Boolean(f.mobile_money_operator && (f.mobile_money_number || "").trim());
+    if (wave && !f.wave_number.trim()) e.wave_number = tr('Indiquez le numéro Wave qui reçoit les paiements.');
+    if (orange && !f.orange_money_number.trim()) e.orange_money_number = tr('Indiquez le numéro Orange Money qui reçoit les paiements.');
+    if (!f.accept_cod && !wave && !orange && !other) e.accept_cod = tr('Activez au moins un moyen de paiement.');
+    if (f.payment_timing === 'before_delivery' && !wave && !orange && !other) {
+      e.payment_timing = tr('Le paiement avant livraison demande un numéro Mobile Money.');
     }
     return e;
   };
@@ -305,6 +316,9 @@ export default function OnlineShopSettings({ shop, onShopChange }: Props) {
     try {
       const payload: Partial<OnlineShop> = {};
       dirtyKeys.forEach((k) => { (payload as Record<string, unknown>)[k] = form[k]; });
+      // Opérateurs absents du pays : désactivés sur la boutique.
+      if (!waveHere && form.accept_wave) payload.accept_wave = false;
+      if (!orangeHere && form.accept_orange_money) payload.accept_orange_money = false;
       const updated = await updateOnlineShop(payload);
       onShopChange(updated);
       const next = toForm(updated);
@@ -754,14 +768,19 @@ export default function OnlineShopSettings({ shop, onShopChange }: Props) {
                 <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>{tr('Moyens acceptés')}</Typography>
                 <Stack spacing={1.25}>
                   <SwitchRow checked={form.accept_cod} onChange={(v) => set('accept_cod', v)} title={tr('Espèces à la livraison')} description={tr('Le livreur encaisse à la remise du colis.')} />
+                  {waveHere && (
                   <SwitchRow checked={form.accept_wave} onChange={(v) => set('accept_wave', v)} title="Wave" description={tr('Le client vous envoie le montant sur Wave.')}>
                     <TextField size="small" label={tr('Numéro Wave')} value={form.wave_number} onChange={(e) => set('wave_number', e.target.value)} fullWidth inputProps={{ inputMode: 'tel' }} {...tf('wave_number')} />
                   </SwitchRow>
+                  )}
+                  {orangeHere && (
                   <SwitchRow checked={form.accept_orange_money} onChange={(v) => set('accept_orange_money', v)} title="Orange Money" description={tr('Le client vous envoie le montant sur Orange Money.')}>
                     <TextField size="small" label={tr('Numéro Orange Money')} value={form.orange_money_number} onChange={(e) => set('orange_money_number', e.target.value)} fullWidth inputProps={{ inputMode: 'tel' }} {...tf('orange_money_number')} />
                   </SwitchRow>
+                  )}
                 </Stack>
-                <Typography variant="body2" sx={{ fontWeight: 600, mt: 2, mb: 1 }}>{tr('Autre Mobile Money')}</Typography>
+                {otherOperators.length > 0 && (<>
+                <Typography variant="body2" sx={{ fontWeight: 600, mt: 2, mb: 1 }}>{tr('Autre Mobile Money')} · {country.flag} {country.name}</Typography>
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
                   <TextField
                     select
@@ -774,7 +793,7 @@ export default function OnlineShopSettings({ shop, onShopChange }: Props) {
                       displayEmpty: true,
                       renderValue: (v) => {
                         const code = v as OperatorCode | '';
-                        if (!code) return <Box component="span" sx={{ color: 'text.secondary' }}>{tr('MTN, Moov, Free, Airtel…')}</Box>;
+                        if (!code) return <Box component="span" sx={{ color: 'text.secondary' }}>{otherOperators.map((o) => OPERATORS[o].label).join(', ')}</Box>;
                         return (
                           <Stack direction="row" spacing={1} alignItems="center">
                             <OperatorLogo code={code} size={22} />
@@ -786,7 +805,7 @@ export default function OnlineShopSettings({ shop, onShopChange }: Props) {
                     InputLabelProps={{ shrink: true }}
                   >
                     <MenuItem value=""><em>{tr('Aucun')}</em></MenuItem>
-                    {MOBILE_MONEY_CHOICES.filter((c) => c !== 'orange_money').map((code) => (
+                    {otherOperators.map((code) => (
                       <MenuItem key={code} value={code} sx={{ gap: 1.25 }}>
                         <OperatorLogo code={code} size={28} />
                         {OPERATORS[code].label}
@@ -803,6 +822,7 @@ export default function OnlineShopSettings({ shop, onShopChange }: Props) {
                     sx={{ flex: 1 }}
                   />
                 </Stack>
+                </>)}
                 {errors.accept_cod && <Alert severity="error" sx={{ mt: 1.25 }}>{errors.accept_cod}</Alert>}
               </Box>
             </Stack>
