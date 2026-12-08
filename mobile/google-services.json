@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "758581927495",
+    "project_id": "stokeya-5e0fe",
+    "storage_bucket": "stokeya-5e0fe.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:758581927495:android:dca5f4ed5fac3c65935b62",
+        "android_client_info": {
+          "package_name": "com.stokeya.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDeeblc3m9PQSfwZ60IbMq1BnIaidJ-yj0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
