@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PageHeader } from '../components/ui/Page';
 import { useAppSelector } from '../store/hooks';
 import { fetchSubscription, type Subscription } from '../api/subscription';
+import { AssistantBadge, AssistantBadgeLive } from '../components/brand/AssistantMark';
 import { colors } from '../theme/colors';
 import type { AppStackParamList } from '../navigation/types';
 import {
@@ -212,7 +213,7 @@ export default function AssistantScreen() {
 
   const BotRow = ({ children }: { children: React.ReactNode }) => (
     <FadeIn style={styles.botRow}>
-      <View style={styles.botAvatar}><MaterialCommunityIcons name="robot-happy-outline" size={15} color="#fff" /></View>
+      <AssistantBadge size={28} rounded="circle" style={styles.botAvatar} />
       <View style={styles.botBubble}>{children}</View>
     </FadeIn>
   );
@@ -231,7 +232,7 @@ export default function AssistantScreen() {
         subtitle="Répond instantanément · 24h/24"
         leading={(
           <View style={styles.headerAvatar} accessibilityElementsHidden importantForAccessibility="no">
-            <MaterialCommunityIcons name="robot-happy-outline" size={20} color="#fff" />
+            <AssistantBadgeLive size={40} />
             <View style={styles.online} />
           </View>
         )}
@@ -323,12 +324,12 @@ export default function AssistantScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  headerAvatar: { width: 38, height: 38, borderRadius: 19, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
+  headerAvatar: { width: 40, height: 40, marginLeft: 4 },
   online: { position: 'absolute', right: 0, bottom: 0, width: 10, height: 10, borderRadius: 5, backgroundColor: '#4ADE80', borderWidth: 2, borderColor: '#fff' },
   list: { padding: 16, gap: 12, width: '100%', maxWidth: 820, alignSelf: 'center' },
   caption: { fontSize: 12, fontWeight: '600', color: colors.textMuted, marginLeft: 4, marginBottom: 2 },
   botRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, maxWidth: '94%' },
-  botAvatar: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  botAvatar: { width: 28, height: 28 },
   botBubble: { flexShrink: 1, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 14, paddingVertical: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16, borderBottomRightRadius: 16, borderBottomLeftRadius: 4 },
   typing: { flexDirection: 'row', gap: 5, paddingVertical: 14 },
   dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.primary },

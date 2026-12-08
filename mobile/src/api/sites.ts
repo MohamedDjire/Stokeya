@@ -58,6 +58,8 @@ export interface OnlineShop {
   payment_timing?: PaymentTiming;
   wave_number?: string;
   orange_money_number?: string;
+  mobile_money_operator?: string;
+  mobile_money_number?: string;
   accept_cod?: boolean;
   accept_wave?: boolean;
   accept_orange_money?: boolean;

@@ -16,6 +16,8 @@ import {
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import AuthShell from '../components/AuthShell';
+import OperatorLogo from '../components/OperatorLogo';
+import { MOBILE_MONEY_CHOICES, OPERATORS, type OperatorCode } from '../payments/operators';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { clearError, registerThunk } from '../store/authSlice';
 import { useLocale } from '../locale/useLocale';
@@ -45,7 +47,8 @@ export default function RegisterPage() {
     city: '',
     shop_slug: '',
     wave_number: '',
-    orange_money_number: '',
+    mobile_money_operator: '',
+    mobile_money_number: '',
     payment_timing: 'on_delivery',
     password: '',
     password_confirm: '',
@@ -67,6 +70,14 @@ export default function RegisterPage() {
   const validateStep1 = () => {
     if (!form.company_name.trim()) {
       setLocalError(tr('Indiquez le nom de l’entreprise.'));
+      return false;
+    }
+    if (form.mobile_money_number.trim() && !form.mobile_money_operator) {
+      setLocalError(tr('Choisissez l’opérateur de votre numéro Mobile Money.'));
+      return false;
+    }
+    if (form.payment_timing === 'before_delivery' && !form.wave_number.trim() && !form.mobile_money_number.trim()) {
+      setLocalError(tr('Le paiement avant livraison demande un numéro Wave ou Mobile Money.'));
       return false;
     }
     return true;
@@ -180,22 +191,61 @@ export default function RegisterPage() {
               <Typography variant="subtitle2" sx={{ color: '#0B1F3A', fontWeight: 700, pt: 0.5 }}>
                 {tr('Paiements boutique (optionnel)')}
               </Typography>
+              <TextField
+                label={tr('Numéro Wave')}
+                value={form.wave_number}
+                onChange={set('wave_number')}
+                fullWidth
+                placeholder="77 XXX XX XX"
+                sx={fieldSx}
+                InputProps={{ startAdornment: <OperatorLogo code="wave" size={28} sx={{ mr: 1.25 }} /> }}
+              />
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                 <TextField
-                  label={tr('Numéro Wave')}
-                  value={form.wave_number}
-                  onChange={set('wave_number')}
+                  select
+                  label={tr('Mobile Money')}
+                  value={form.mobile_money_operator}
+                  onChange={set('mobile_money_operator')}
                   fullWidth
-                  placeholder="77 XXX XX XX"
-                  sx={fieldSx}
-                />
+                  sx={{ ...fieldSx, flex: 1 }}
+                  SelectProps={{
+                    displayEmpty: true,
+                    renderValue: (v) => {
+                      const code = v as OperatorCode | '';
+                      if (!code) return <Box component="span" sx={{ color: 'text.secondary' }}>{tr('Choisir l’opérateur')}</Box>;
+                      return (
+                        <Stack direction="row" spacing={1.25} alignItems="center">
+                          <OperatorLogo code={code} size={26} />
+                          <span>{OPERATORS[code].label}</span>
+                        </Stack>
+                      );
+                    },
+                  }}
+                  InputLabelProps={{ shrink: true }}
+                >
+                  <MenuItem value="">
+                    <em>{tr('Aucun')}</em>
+                  </MenuItem>
+                  {MOBILE_MONEY_CHOICES.map((code) => (
+                    <MenuItem key={code} value={code} sx={{ gap: 1.5, py: 1 }}>
+                      <OperatorLogo code={code} size={32} />
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography sx={{ fontWeight: 600, fontSize: 14 }}>{OPERATORS[code].label}</Typography>
+                        <Typography sx={{ fontSize: 12, color: 'text.secondary' }} noWrap>{OPERATORS[code].countries}</Typography>
+                      </Box>
+                    </MenuItem>
+                  ))}
+                </TextField>
                 <TextField
-                  label={tr('Orange Money')}
-                  value={form.orange_money_number}
-                  onChange={set('orange_money_number')}
+                  label={form.mobile_money_operator
+                    ? `${tr('Numéro')} ${OPERATORS[form.mobile_money_operator as OperatorCode]?.label || ''}`
+                    : tr('Numéro Mobile Money')}
+                  value={form.mobile_money_number}
+                  onChange={set('mobile_money_number')}
                   fullWidth
-                  placeholder="77 XXX XX XX"
-                  sx={fieldSx}
+                  disabled={!form.mobile_money_operator}
+                  placeholder="07 XX XX XX XX"
+                  sx={{ ...fieldSx, flex: 1 }}
                 />
               </Stack>
               <TextField

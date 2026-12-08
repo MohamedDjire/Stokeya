@@ -72,7 +72,7 @@ import { StokeyaMark } from '../brand/StokeyaLogo';
 import { SubscriptionAccessProvider } from '../subscription/SubscriptionAccess';
 import SiteFooter from './SiteFooter';
 import AssistantWidget, { openAssistant } from './AssistantWidget';
-import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
+import { AssistantGlyph } from '../brand/AssistantMark';
 import { fadeIn } from '../theme/motion';
 import { warmCountryCache } from '../utils/detectCountry';
 
@@ -255,7 +255,8 @@ export default function Layout() {
     .slice(0, 2)
     .join('')
     .toUpperCase();
-  const avatarSrc = user?.avatar || user?.company_logo || undefined;
+  // Icône de profil : logo de l'entreprise en priorité, puis photo de l'utilisateur.
+  const avatarSrc = user?.company_logo || user?.avatar || undefined;
 
   const visibleItems = NAV_ITEMS.filter((item) => {
     if (!canAccessNavItem(user, {
@@ -447,7 +448,7 @@ export default function Layout() {
           <Box sx={{ flexGrow: 1 }} />
           <Tooltip title={tr('Aide & assistant')}>
             <IconButton onClick={openAssistant} sx={{ color: 'text.primary' }} aria-label={tr('Aide & assistant')}>
-              <HelpOutlineIcon />
+              <AssistantGlyph size={24} />
             </IconButton>
           </Tooltip>
           <Tooltip title={tr('Notifications')}>
@@ -472,7 +473,13 @@ export default function Layout() {
             <IconButton onClick={(e) => setAnchorEl(e.currentTarget)} sx={{ color: 'text.primary' }}>
               <Avatar
                 src={avatarSrc}
-                sx={{ bgcolor: 'primary.main', width: 36, height: 36, fontSize: 15 }}
+                variant="rounded"
+                imgProps={{ style: { objectFit: user?.company_logo ? 'contain' : 'cover' } }}
+                sx={{
+                  bgcolor: avatarSrc ? '#fff' : 'secondary.main', width: 38, height: 38, fontSize: 15, fontWeight: 800,
+                  borderRadius: '12px', border: '2px solid', borderColor: 'primary.light',
+                  transition: 'transform .2s ease', '&:hover': { transform: 'scale(1.06)' },
+                }}
               >
                 {initials}
               </Avatar>

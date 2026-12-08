@@ -2,7 +2,7 @@
  * Kit d'interface Stokeya : briques réutilisées par tous les écrans pour une app cohérente,
  * lisible et accessible (zones tactiles ≥ 48, libellés lecteurs d'écran, texte agrandissable).
  */
-import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -214,9 +214,11 @@ export function SectionHeader({
 
 /** Ligne de liste : icône ou image, titre, sous-titre, valeur et chevron. */
 export function ListItem({
-  title, subtitle, meta, icon, iconColor = colors.primary, image, avatar, right, onPress, onLongPress,
+  title, subtitle, meta, icon, iconColor = colors.primary, image, avatar, leading, right, onPress, onLongPress,
   accessibilityLabel, chevron = Boolean(onPress), style, danger,
 }: {
+  /** Élément libre à gauche (logo d'opérateur, emblème…), prioritaire sur `icon`. */
+  leading?: ReactNode;
   title: string;
   subtitle?: string | null;
   meta?: string | null;
@@ -234,7 +236,7 @@ export function ListItem({
 }) {
   const content = (
     <>
-      {image ? (
+      {leading ? leading : image ? (
         <Image source={{ uri: image }} style={styles.itemImage} accessibilityIgnoresInvertColors />
       ) : avatar != null ? (
         <Avatar name={avatar} />
@@ -366,8 +368,33 @@ export function ChipRow({ children, style }: { children: ReactNode; style?: Styl
 export function Segmented<V extends string>({
   value, options, onChange, style,
 }: { value: V; options: Array<{ value: V; label: string; icon?: IconName }>; onChange: (v: V) => void; style?: StyleProp<ViewStyle> }) {
+  const [w, setW] = useState(0);
+  const index = Math.max(0, options.findIndex((o) => o.value === value));
+  const pos = useRef(new Animated.Value(index)).current;
+  useEffect(() => {
+    Animated.spring(pos, { toValue: index, useNativeDriver: true, speed: 20, bounciness: 4 }).start();
+  }, [index, pos]);
+  const n = Math.max(options.length, 1);
+  // largeur intérieure (padding 4) moins les espaces (gap 4) entre options
+  const itemW = w > 0 ? (w - 8 - 4 * (n - 1)) / n : 0;
   return (
-    <View style={[styles.segment, style]} accessibilityRole="tablist">
+    <View style={[styles.segment, style]} accessibilityRole="tablist" onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+      {itemW > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.segmentThumb,
+            {
+              width: itemW,
+              transform: [{
+                translateX: n > 1
+                  ? pos.interpolate({ inputRange: options.map((_, i) => i), outputRange: options.map((_, i) => i * (itemW + 4)) })
+                  : 0,
+              }],
+            },
+          ]}
+        />
+      ) : null}
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -377,9 +404,9 @@ export function Segmented<V extends string>({
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
             accessibilityLabel={o.label}
-            style={[styles.segmentItem, on && styles.segmentOn]}
+            style={[styles.segmentItem, on && itemW === 0 && styles.segmentOn]}
           >
-            {o.icon ? <MaterialCommunityIcons name={o.icon} size={18} color={on ? colors.text : colors.textMuted} /> : null}
+            {o.icon ? <MaterialCommunityIcons name={o.icon} size={18} color={on ? colors.primaryDark : colors.textMuted} /> : null}
             <Text style={[styles.segmentText, on && styles.segmentTextOn]} numberOfLines={1} maxFontSizeMultiplier={1.3}>{o.label}</Text>
           </Pressable>
         );
@@ -612,6 +639,7 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm,
   },
   segmentOn: { backgroundColor: colors.surface, ...shadow(1) },
+  segmentThumb: { position: 'absolute', top: 4, bottom: 4, left: 4, borderRadius: radius.md - 3, backgroundColor: colors.surface, ...shadow(1) },
   segmentText: { fontSize: 14, fontWeight: '700', color: colors.textMuted },
   segmentTextOn: { color: colors.text },
 

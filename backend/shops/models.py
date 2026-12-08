@@ -32,6 +32,19 @@ class DeliveryMethod(models.TextChoices):
     RELAY = 'relay', 'Point relais'
 
 
+class MobileMoneyOperator(models.TextChoices):
+    ORANGE_MONEY = 'orange_money', 'Orange Money'
+    MTN_MONEY = 'mtn_money', 'MTN MoMo'
+    MOOV_MONEY = 'moov_money', 'Moov Money'
+    FREE_MONEY = 'free_money', 'Free Money'
+    WIZALL = 'wizall', 'Wizall Money'
+    AIRTEL_MONEY = 'airtel_money', 'Airtel Money'
+    MPESA = 'mpesa', 'M-Pesa'
+    CELTIIS = 'celtiis_cash', 'Celtiis Cash'
+    TMONEY = 'tmoney', 'T-Money (Togocel)'
+    DJAMO = 'djamo', 'Djamo'
+
+
 class ShopPaymentMethod(models.TextChoices):
     COD = 'cod', 'Paiement à la livraison'
     WAVE = 'wave', 'Wave'
@@ -97,6 +110,11 @@ class OnlineShop(TimeStampedModel):
     )
     wave_number = models.CharField(max_length=30, blank=True)
     orange_money_number = models.CharField(max_length=30, blank=True)
+    # Autre opérateur Mobile Money de la région (MTN, Moov, Free, Airtel…).
+    mobile_money_operator = models.CharField(
+        max_length=20, choices=MobileMoneyOperator.choices, blank=True,
+    )
+    mobile_money_number = models.CharField(max_length=30, blank=True)
     accept_cod = models.BooleanField(default=True)
     accept_wave = models.BooleanField(default=True)
     accept_orange_money = models.BooleanField(default=True)
@@ -283,7 +301,8 @@ def ensure_online_shop_for_company(company, branch=None, extras=None):
     try:
         shop = company.online_shop
         updatable = {
-            'wave_number', 'orange_money_number', 'payment_timing', 'whatsapp', 'phone',
+            'wave_number', 'orange_money_number', 'mobile_money_operator', 'mobile_money_number',
+            'payment_timing', 'whatsapp', 'phone',
             'address', 'name', 'description', 'hours', 'accept_cod', 'accept_wave',
             'accept_orange_money',
         }
@@ -333,6 +352,8 @@ def ensure_online_shop_for_company(company, branch=None, extras=None):
         payment_timing=extras.get('payment_timing') or OnlineShop.PaymentTiming.ON_DELIVERY,
         wave_number=extras.get('wave_number') or '',
         orange_money_number=extras.get('orange_money_number') or '',
+        mobile_money_operator=extras.get('mobile_money_operator') or '',
+        mobile_money_number=extras.get('mobile_money_number') or '',
         accept_cod=extras.get('accept_cod', True),
         accept_wave=extras.get('accept_wave', True),
         accept_orange_money=extras.get('accept_orange_money', True),

@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Page, { PageHeader } from '../components/ui/Page';
-import { Avatar, Badge, Button, Card, Chip, LoadingView, Notice, SectionHeader } from '../components/ui/kit';
+import { Badge, Button, Card, Chip, LoadingView, Notice, SectionHeader } from '../components/ui/kit';
 import { Field, FormSection, Row } from '../components/ui/forms';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { logout, setUser } from '../store/authSlice';
-import { updateProfile } from '../api/auth';
-import { fetchCompany, updateCompany, type Company } from '../api/company';
+import { fetchMe, updateProfile } from '../api/auth';
+import { cacheUser } from '../api/client';
+import { fetchCompany, updateCompany, uploadCompanyLogo, type Company } from '../api/company';
+import CompanyAvatar from '../components/brand/CompanyAvatar';
+import { AssistantGlyph } from '../components/brand/AssistantMark';
+import { pickPhotos } from '../utils/pickImage';
+import { tap } from '../utils/haptics';
 import { getApiErrorMessage } from '../api/errors';
 import { PERMISSION_LABELS } from '../utils/permissions';
 import { confirmAsync } from '../utils/alert';
@@ -31,7 +37,7 @@ export default function ProfileScreen() {
   const [company, setCompany] = useState<Company | null>(null);
   const [companyForm, setCompanyForm] = useState({ name: '', phone: '', address: '', currency: 'XOF', tax_rate: '0' });
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState<null | 'profile' | 'company'>(null);
+  const [saving, setSaving] = useState<null | 'profile' | 'company' | 'logo'>(null);
   const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -80,6 +86,36 @@ export default function ProfileScreen() {
     }
   };
 
+  /** Change le logo de l'entreprise : il apparaît ensuite sur l'icône de profil et la boutique. */
+  const changeLogo = async () => {
+    if (!isAdmin || saving) return;
+    tap();
+    const [photo] = await pickPhotos({ square: true });
+    if (!photo) return;
+    setSaving('logo');
+    setMessage(null);
+    try {
+      const updated = await uploadCompanyLogo({
+        uri: photo.uri,
+        name: photo.name || 'logo.jpg',
+        type: photo.mimeType || 'image/jpeg',
+        webFile: photo.file,
+      });
+      setCompany(updated);
+      const me = await fetchMe().catch(() => null);
+      if (me) {
+        dispatch(setUser(me));
+        void cacheUser(me);
+      }
+      hapticSuccess();
+      setMessage({ tone: 'success', text: 'Logo de l’entreprise mis à jour.' });
+    } catch (err) {
+      setMessage({ tone: 'error', text: getApiErrorMessage(err, 'Envoi du logo impossible.') });
+    } finally {
+      setSaving(null);
+    }
+  };
+
   const signOut = async () => {
     if (await confirmAsync('Se déconnecter ?', 'Vous devrez saisir à nouveau vos identifiants.', 'Se déconnecter', true)) {
       dispatch(logout());
@@ -91,10 +127,24 @@ export default function ProfileScreen() {
   return (
     <Page keyboard header={<PageHeader title="Mon compte" subtitle={user?.email} />}>
       <Card style={styles.identity}>
-        <Avatar name={user?.full_name || user?.email || '?'} size={64} />
+        <Pressable
+          onPress={() => void changeLogo()}
+          disabled={!isAdmin}
+          accessibilityRole="button"
+          accessibilityLabel={isAdmin ? 'Changer le logo de l’entreprise' : 'Logo de l’entreprise'}
+          style={({ pressed }) => [pressed && { opacity: 0.8, transform: [{ scale: 0.97 }] }]}
+        >
+          <CompanyAvatar size={72} />
+          {isAdmin ? (
+            <View style={styles.logoEdit}>
+              <MaterialCommunityIcons name={saving === 'logo' ? 'progress-upload' : 'camera'} size={14} color="#fff" />
+            </View>
+          ) : null}
+        </Pressable>
         <View style={{ flex: 1 }}>
           <Text style={styles.name}>{user?.full_name || 'Utilisateur'}</Text>
           <Text style={styles.muted}>{company?.name || user?.email}</Text>
+          {isAdmin ? <Text style={styles.hint}>Touchez le logo pour le changer</Text> : null}
           <Badge label={isAdmin ? 'Administrateur' : 'Collaborateur'} tone={isAdmin ? 'primary' : 'neutral'} icon={isAdmin ? 'shield-crown' : 'account'} style={{ marginTop: 6 }} />
         </View>
       </Card>
@@ -140,9 +190,16 @@ export default function ProfileScreen() {
       <SectionHeader title="Raccourcis" />
       <View style={styles.links}>
         {isAdmin ? <Button label="Utilisateurs" icon="account-group-outline" variant="outline" onPress={() => navigation.navigate('Users')} style={{ flex: 1 }} /> : null}
-        <Button label="Mon pack" icon="crown-outline" variant="outline" onPress={() => navigation.navigate('Subscription')} style={{ flex: 1 }} />
+        <Button label="Abonnement" icon="crown-outline" variant="outline" onPress={() => navigation.navigate('Subscription')} style={{ flex: 1 }} />
       </View>
-      <Button label="Aide & assistant" icon="robot-happy-outline" variant="secondary" onPress={() => navigation.navigate('Assistant')} style={{ marginTop: spacing.sm }} />
+      <Card onPress={() => navigation.navigate('Assistant')} accessibilityLabel="Aide et assistant Stokeya" style={styles.assistant}>
+        <AssistantGlyph size={28} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.assistantTitle}>Aide & assistant</Text>
+          <Text style={styles.muted}>Réponses instantanées sur Stokeya</Text>
+        </View>
+        <MaterialCommunityIcons name="chevron-right" size={22} color={colors.textSubtle} />
+      </Card>
       <Notice tone="info" message="Un seul compte pour l’application mobile, Windows et le site web." />
       <Button label="Se déconnecter" icon="logout" variant="danger" onPress={() => void signOut()} style={{ marginTop: spacing.lg }} />
     </Page>
@@ -151,8 +208,15 @@ export default function ProfileScreen() {
 
 const styles = StyleSheet.create({
   identity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  logoEdit: {
+    position: 'absolute', right: -4, bottom: -4, width: 26, height: 26, borderRadius: 13,
+    backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#fff',
+  },
+  assistant: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginTop: spacing.sm, marginBottom: spacing.sm },
+  assistantTitle: { ...type.bodyStrong, color: colors.text },
   name: { ...type.title, color: colors.text },
   muted: { ...type.small, color: colors.textMuted },
+  hint: { ...type.caption, color: colors.primaryDark, marginTop: 2 },
   body: { ...type.body, color: colors.text },
   perms: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   links: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm },

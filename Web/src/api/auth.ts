@@ -190,6 +190,8 @@ export async function register(payload: {
   shop_slug?: string;
   wave_number?: string;
   orange_money_number?: string;
+  mobile_money_operator?: string;
+  mobile_money_number?: string;
   payment_timing?: string;
 }) {
   const { data } = await api.post('/auth/register/', payload);

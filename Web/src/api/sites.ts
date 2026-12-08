@@ -99,6 +99,8 @@ export interface OnlineShop {
   payment_timing: 'on_delivery' | 'before_delivery' | 'both';
   wave_number: string;
   orange_money_number: string;
+  mobile_money_operator?: string;
+  mobile_money_number?: string;
   accept_cod: boolean;
   accept_wave: boolean;
   accept_orange_money: boolean;

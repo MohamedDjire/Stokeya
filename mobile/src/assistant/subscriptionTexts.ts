@@ -1,17 +1,18 @@
-/**
- * Textes « abonnement » de l'assistant — version Android / iOS.
- * Aucun prix ni moyen de payer : l'abonnement n'est pas géré dans les apps des stores.
- * (La version web / Windows est dans subscriptionTexts.web.ts.)
- */
+/** Textes « abonnement » de l'assistant (achat possible dans l'app, sur toutes les plateformes). */
 export const SUB_TEXTS = {
-  plansQuestion: 'Que comprend mon pack ?',
+  plansQuestion: 'Quels sont les packs et leurs prix ?',
   plansAnswer:
-    'Ouvrez **Mon pack** pour voir votre pack, sa date de validité et vos limites (utilisateurs, boutiques, produits).\n' +
-    'Repères : Essai 50 produits · Starter 1 000 produits · Business 10 000 produits et boutique en ligne · Enterprise illimité.',
-  plansAction: 'Mon pack',
-  renewQuestion: 'Mon abonnement a expiré, que se passe-t-il ?',
+    '• **Essai gratuit** : pour découvrir (50 produits).\n' +
+    '• **Starter — 3 000 F/mois** (30 000 F/an) : 1 utilisateur, 1 boutique, 1 000 produits.\n' +
+    '• **Business — 5 000 F/mois** (50 000 F/an) : 5 utilisateurs, 5 points de vente, 3 entrepôts, 10 000 produits, boutique en ligne, crédit client.\n' +
+    '• **Enterprise — 10 000 F/mois** (100 000 F/an) : tout illimité et toutes les fonctionnalités.\n' +
+    'L’abonnement annuel revient à 2 mois offerts.',
+  plansAction: 'Voir les packs',
+  renewQuestion: 'Comment payer ou renouveler mon abonnement ?',
   renewAnswer:
-    'Vos données sont conservées et restent consultables ; la vente et les modifications de stock sont suspendues.\n' +
-    'L’abonnement n’est pas géré dans l’application. Une fois votre compte à jour, ouvrez **Mon pack** et tirez vers le bas pour actualiser.',
-  limitTail: 'Si vous atteignez la limite ou si l’abonnement a expiré, l’ajout est bloqué. Votre utilisation est visible dans **Mon pack**.',
+    '1. Ouvrez **Abonnement**.\n' +
+    '2. Choisissez le pack et la durée (mois ou année).\n' +
+    '3. Payez par mobile money ou carte : l’abonnement est activé dès la confirmation du paiement.\n' +
+    'Si votre abonnement a expiré, vos données sont conservées : renouvelez pour retrouver l’accès complet. En cas de souci de paiement, contactez le support avec la référence de la transaction.',
+  limitTail: 'Si vous atteignez la limite ou si l’abonnement a expiré, l’ajout est bloqué. Passez à un pack supérieur ou renouvelez depuis **Abonnement**.',
 };

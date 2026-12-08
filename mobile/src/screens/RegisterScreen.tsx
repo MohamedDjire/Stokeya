@@ -5,6 +5,9 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import AuthLayout from '../components/AuthLayout';
 import { Button, Notice, Segmented } from '../components/ui/kit';
 import { Field, Row } from '../components/ui/forms';
+import PickerField from '../components/ui/PickerField';
+import OperatorLogo from '../components/brand/OperatorLogo';
+import { MOBILE_MONEY_CHOICES, OPERATORS } from '../payments/operators';
 import { register } from '../api/auth';
 import { getApiErrorMessage } from '../api/errors';
 import { colors, radius, spacing, type } from '../theme/colors';
@@ -27,7 +30,8 @@ const initial = {
   city: '',
   shop_slug: '',
   wave_number: '',
-  orange_money_number: '',
+  mobile_money_operator: '',
+  mobile_money_number: '',
   payment_timing: 'on_delivery' as 'on_delivery' | 'before_delivery' | 'both',
   password: '',
   password_confirm: '',
@@ -73,8 +77,12 @@ export default function RegisterScreen({ navigation }: Props) {
   };
 
   const submit = async () => {
-    if (form.payment_timing === 'before_delivery' && !form.wave_number.trim() && !form.orange_money_number.trim()) {
-      setError('Le paiement avant livraison demande un numéro Wave ou Orange Money.');
+    if (form.payment_timing === 'before_delivery' && !form.wave_number.trim() && !form.mobile_money_number.trim()) {
+      setError('Le paiement avant livraison demande un numéro Wave ou Mobile Money.');
+      return;
+    }
+    if (form.mobile_money_number.trim() && !form.mobile_money_operator) {
+      setError('Choisissez l’opérateur de votre numéro Mobile Money.');
       return;
     }
     setLoading(true);
@@ -190,8 +198,50 @@ export default function RegisterScreen({ navigation }: Props) {
             ]}
             style={{ marginBottom: spacing.md }}
           />
-          <Field label="Numéro Wave" value={form.wave_number} onChangeText={(v) => set('wave_number', v)} keyboardType="phone-pad" />
-          <Field label="Numéro Orange Money" value={form.orange_money_number} onChangeText={(v) => set('orange_money_number', v)} keyboardType="phone-pad" />
+          <Text style={styles.label}>Encaissements mobiles</Text>
+          <View style={styles.payCard}>
+            <View style={styles.payHead}>
+              <OperatorLogo code="wave" size={34} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.payTitle}>Wave</Text>
+                <Text style={styles.paySub}>Numéro qui reçoit les paiements Wave</Text>
+              </View>
+            </View>
+            <Field label="Numéro Wave" value={form.wave_number} onChangeText={(v) => set('wave_number', v)} keyboardType="phone-pad" autoComplete="tel" containerStyle={styles.payField} />
+          </View>
+          <View style={styles.payCard}>
+            <View style={styles.payHead}>
+              {form.mobile_money_operator ? (
+                <OperatorLogo code={form.mobile_money_operator} size={34} />
+              ) : (
+                <OperatorLogo code="mobile_money" size={34} />
+              )}
+              <View style={{ flex: 1 }}>
+                <Text style={styles.payTitle}>Mobile Money</Text>
+                <Text style={styles.paySub}>Orange Money, MTN, Moov, Free, Airtel…</Text>
+              </View>
+            </View>
+            <PickerField
+              label="Opérateur"
+              placeholder="Choisir votre opérateur"
+              value={form.mobile_money_operator || null}
+              onChange={(v) => set('mobile_money_operator', (v || '') as string)}
+              allowClear
+              options={MOBILE_MONEY_CHOICES.map((code) => ({
+                value: code,
+                label: OPERATORS[code].label,
+                subtitle: OPERATORS[code].countries,
+                leading: <OperatorLogo code={code} size={40} />,
+              }))}
+            />
+            <Field
+              label={form.mobile_money_operator ? `Numéro ${OPERATORS[form.mobile_money_operator as keyof typeof OPERATORS]?.label || 'Mobile Money'}` : 'Numéro Mobile Money'}
+              value={form.mobile_money_number}
+              onChangeText={(v) => set('mobile_money_number', v)}
+              keyboardType="phone-pad"
+              containerStyle={styles.payField}
+            />
+          </View>
           <Button label="Créer mon entreprise" icon="check" size="lg" onPress={() => void submit()} loading={loading} />
           <Text style={styles.legal}>En continuant, vous acceptez les conditions d’utilisation de Stokeya.</Text>
         </>
@@ -205,6 +255,14 @@ const styles = StyleSheet.create({
   progress: { flexDirection: 'row', gap: 6, marginBottom: spacing.lg },
   progressBar: { flex: 1, height: 5, borderRadius: 3, backgroundColor: colors.border },
   label: { ...type.caption, color: colors.textMuted, marginBottom: spacing.sm },
+  payCard: {
+    borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, padding: spacing.md, paddingBottom: spacing.xs,
+    backgroundColor: colors.surfaceAlt, marginBottom: spacing.md,
+  },
+  payHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 2, marginBottom: spacing.sm + 2 },
+  payTitle: { ...type.bodyStrong, color: colors.text },
+  paySub: { ...type.small, color: colors.textMuted },
+  payField: { marginBottom: 0 },
   strength: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: -spacing.xs, marginBottom: spacing.md },
   strengthTrack: { flex: 1, height: 6, borderRadius: radius.pill, backgroundColor: colors.border, overflow: 'hidden' },
   strengthFill: { height: '100%', borderRadius: radius.pill },

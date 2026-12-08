@@ -12,6 +12,7 @@ from accounts.utils import (
 )
 from branches.models import Branch
 from companies.models import Company, Subscription
+from shops.models import MobileMoneyOperator
 from warehouses.models import Warehouse
 
 User = get_user_model()
@@ -101,6 +102,11 @@ class RegisterSerializer(serializers.Serializer):
     shop_slug = serializers.SlugField(max_length=80, required=False, allow_blank=True, default='')
     wave_number = serializers.CharField(max_length=30, required=False, allow_blank=True, default='')
     orange_money_number = serializers.CharField(max_length=30, required=False, allow_blank=True, default='')
+    # Mobile Money : opérateur choisi dans la liste de la région + numéro.
+    mobile_money_operator = serializers.ChoiceField(
+        choices=MobileMoneyOperator.choices, required=False, allow_blank=True, default='',
+    )
+    mobile_money_number = serializers.CharField(max_length=30, required=False, allow_blank=True, default='')
     payment_timing = serializers.ChoiceField(
         choices=[
             ('on_delivery', 'À la livraison'),
@@ -187,6 +193,13 @@ class RegisterSerializer(serializers.Serializer):
             is_active=True,
         )
         from shops.models import ensure_online_shop_for_company
+        mm_operator = (validated_data.get('mobile_money_operator') or '').strip()
+        mm_number = (validated_data.get('mobile_money_number') or '').strip()
+        orange_number = (validated_data.get('orange_money_number') or '').strip()
+        # Orange Money choisi dans la liste : on alimente aussi le champ historique
+        # pour que le paiement Orange Money de la boutique fonctionne directement.
+        if mm_operator == MobileMoneyOperator.ORANGE_MONEY and mm_number and not orange_number:
+            orange_number = mm_number
         ensure_online_shop_for_company(company, branch, extras={
             'slug': validated_data.get('shop_slug') or '',
             'name': company_name,
@@ -194,7 +207,9 @@ class RegisterSerializer(serializers.Serializer):
             'phone': phone,
             'address': full_address,
             'wave_number': validated_data.get('wave_number', ''),
-            'orange_money_number': validated_data.get('orange_money_number', ''),
+            'orange_money_number': orange_number,
+            'mobile_money_operator': mm_operator if mm_number else '',
+            'mobile_money_number': mm_number if mm_operator else '',
             'payment_timing': validated_data.get('payment_timing') or 'on_delivery',
             'accept_cod': True,
             'accept_wave': True,

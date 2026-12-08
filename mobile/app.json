@@ -103,7 +103,8 @@
           "color": "#0D9488",
           "defaultChannel": "orders"
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "extra": {
       "eas": {

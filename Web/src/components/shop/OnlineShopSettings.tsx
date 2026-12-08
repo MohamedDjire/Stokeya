@@ -20,6 +20,7 @@ import {
   Tooltip,
   Typography,
   alpha,
+  MenuItem,
 } from '@mui/material';
 import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
 import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
@@ -51,6 +52,8 @@ import {
   uploadOnlineShopLogo,
   type OnlineShop,
 } from '../../api/sites';
+import OperatorLogo from '../OperatorLogo';
+import { MOBILE_MONEY_CHOICES, OPERATORS, type OperatorCode } from '../../payments/operators';
 import { useLocale } from '../../locale/useLocale';
 import ShopCoverEditor from './ShopCoverEditor';
 import { ACCEPTED_IMAGES, MAX_UPLOAD_BYTES, prepareImage } from './imageUpload';
@@ -65,6 +68,7 @@ const FIELDS = [
   'social_facebook', 'social_instagram', 'social_tiktok',
   'terms_of_sale', 'return_policy', 'show_prices', 'show_stock',
   'payment_timing', 'wave_number', 'orange_money_number', 'accept_cod', 'accept_wave', 'accept_orange_money',
+  'mobile_money_operator', 'mobile_money_number',
 ] as const;
 
 type FieldKey = typeof FIELDS[number];
@@ -97,6 +101,8 @@ function toForm(shop: OnlineShop): Form {
     payment_timing: shop.payment_timing || 'on_delivery',
     wave_number: shop.wave_number || '',
     orange_money_number: shop.orange_money_number || '',
+    mobile_money_operator: shop.mobile_money_operator || '',
+    mobile_money_number: shop.mobile_money_number || '',
     accept_cod: shop.accept_cod !== false,
     accept_wave: shop.accept_wave !== false,
     accept_orange_money: shop.accept_orange_money !== false,
@@ -110,6 +116,7 @@ const FIELD_SECTION: Partial<Record<FieldKey, SectionId>> = {
   phone: 'contact', whatsapp: 'contact', address: 'contact', maps_url: 'contact', hours: 'contact',
   social_facebook: 'social', social_instagram: 'social', social_tiktok: 'social',
   payment_timing: 'payment', wave_number: 'payment', orange_money_number: 'payment',
+  mobile_money_operator: 'payment', mobile_money_number: 'payment',
   accept_cod: 'payment', accept_wave: 'payment', accept_orange_money: 'payment',
   show_prices: 'display', show_stock: 'display',
   terms_of_sale: 'terms', return_policy: 'terms',
@@ -753,6 +760,48 @@ export default function OnlineShopSettings({ shop, onShopChange }: Props) {
                   <SwitchRow checked={form.accept_orange_money} onChange={(v) => set('accept_orange_money', v)} title="Orange Money" description={tr('Le client vous envoie le montant sur Orange Money.')}>
                     <TextField size="small" label={tr('Numéro Orange Money')} value={form.orange_money_number} onChange={(e) => set('orange_money_number', e.target.value)} fullWidth inputProps={{ inputMode: 'tel' }} {...tf('orange_money_number')} />
                   </SwitchRow>
+                </Stack>
+                <Typography variant="body2" sx={{ fontWeight: 600, mt: 2, mb: 1 }}>{tr('Autre Mobile Money')}</Typography>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                  <TextField
+                    select
+                    size="small"
+                    label={tr('Opérateur')}
+                    value={form.mobile_money_operator}
+                    onChange={(e) => set('mobile_money_operator', e.target.value)}
+                    sx={{ flex: 1 }}
+                    SelectProps={{
+                      displayEmpty: true,
+                      renderValue: (v) => {
+                        const code = v as OperatorCode | '';
+                        if (!code) return <Box component="span" sx={{ color: 'text.secondary' }}>{tr('MTN, Moov, Free, Airtel…')}</Box>;
+                        return (
+                          <Stack direction="row" spacing={1} alignItems="center">
+                            <OperatorLogo code={code} size={22} />
+                            <span>{OPERATORS[code].label}</span>
+                          </Stack>
+                        );
+                      },
+                    }}
+                    InputLabelProps={{ shrink: true }}
+                  >
+                    <MenuItem value=""><em>{tr('Aucun')}</em></MenuItem>
+                    {MOBILE_MONEY_CHOICES.filter((c) => c !== 'orange_money').map((code) => (
+                      <MenuItem key={code} value={code} sx={{ gap: 1.25 }}>
+                        <OperatorLogo code={code} size={28} />
+                        {OPERATORS[code].label}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                  <TextField
+                    size="small"
+                    label={tr('Numéro')}
+                    value={form.mobile_money_number}
+                    onChange={(e) => set('mobile_money_number', e.target.value)}
+                    disabled={!form.mobile_money_operator}
+                    inputProps={{ inputMode: 'tel' }}
+                    sx={{ flex: 1 }}
+                  />
                 </Stack>
                 {errors.accept_cod && <Alert severity="error" sx={{ mt: 1.25 }}>{errors.accept_cod}</Alert>}
               </Box>

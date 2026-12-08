@@ -42,8 +42,8 @@ export function Field({ label, error, helper, suffix, required, containerStyle, 
 
 /** Ligne interrupteur : titre + description, toute la ligne est cliquable. */
 export function SwitchRow({
-  title, description, value, onValueChange, icon, disabled,
-}: { title: string; description?: string; value: boolean; onValueChange: (v: boolean) => void; icon?: IconName; disabled?: boolean }) {
+  title, description, value, onValueChange, icon, leading, disabled,
+}: { title: string; description?: string; value: boolean; onValueChange: (v: boolean) => void; icon?: IconName; leading?: ReactNode; disabled?: boolean }) {
   return (
     <Pressable
       onPress={() => { if (!disabled) { tap(); onValueChange(!value); } }}
@@ -53,7 +53,7 @@ export function SwitchRow({
       accessibilityHint={description}
       style={({ pressed }) => [styles.switchRow, pressed && { opacity: 0.8 }, disabled && { opacity: 0.5 }]}
     >
-      {icon ? <MaterialCommunityIcons name={icon} size={22} color={colors.primary} /> : null}
+      {leading ?? (icon ? <MaterialCommunityIcons name={icon} size={22} color={colors.primary} /> : null)}
       <View style={{ flex: 1 }}>
         <Text style={styles.switchTitle} maxFontSizeMultiplier={1.5}>{title}</Text>
         {description ? <Text style={styles.switchDesc} maxFontSizeMultiplier={1.5}>{description}</Text> : null}

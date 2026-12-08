@@ -12,6 +12,10 @@ export interface User {
   last_name: string;
   full_name: string;
   company: number;
+  company_name?: string;
+  /** Logo de l'entreprise (URL absolue), affiché sur l'icône de profil. */
+  company_logo?: string | null;
+  avatar?: string | null;
   is_company_admin: boolean;
   is_active: boolean;
   permissions?: string[];
@@ -156,6 +160,8 @@ export async function register(payload: {
   whatsapp?: string;
   shop_slug?: string;
   wave_number?: string;
+  mobile_money_operator?: string;
+  mobile_money_number?: string;
   orange_money_number?: string;
   payment_timing?: string;
 }) {

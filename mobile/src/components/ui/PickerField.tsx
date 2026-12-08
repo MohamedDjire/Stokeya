@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Sheet from './Sheet';
@@ -6,7 +6,7 @@ import { EmptyState, ListItem, SearchField, type IconName } from './kit';
 import { TOUCH, colors, radius, spacing, type } from '../../theme/colors';
 import { tap } from '../../utils/haptics';
 
-export type PickerOption<V> = { value: V; label: string; subtitle?: string; icon?: IconName };
+export type PickerOption<V> = { value: V; label: string; subtitle?: string; icon?: IconName; leading?: ReactNode };
 
 /** Champ « liste déroulante » accessible : ouvre une feuille avec recherche si la liste est longue. */
 export default function PickerField<V extends string | number>({
@@ -44,7 +44,7 @@ export default function PickerField<V extends string | number>({
         accessibilityState={{ disabled }}
         style={({ pressed }) => [styles.field, error ? styles.fieldError : null, pressed && styles.pressed, disabled && { opacity: 0.5 }]}
       >
-        {icon ? <MaterialCommunityIcons name={icon} size={20} color={colors.textMuted} /> : null}
+        {selected?.leading ? selected.leading : icon ? <MaterialCommunityIcons name={icon} size={20} color={colors.textMuted} /> : null}
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.label} maxFontSizeMultiplier={1.3}>{label}</Text>
           <Text style={[styles.value, !selected && styles.placeholder]} numberOfLines={1} maxFontSizeMultiplier={1.4}>
@@ -68,6 +68,7 @@ export default function PickerField<V extends string | number>({
               title={o.label}
               subtitle={o.subtitle}
               icon={o.icon}
+              leading={o.leading}
               chevron={false}
               onPress={() => { onChange(o.value); setOpen(false); setQuery(''); }}
               right={on ? <MaterialCommunityIcons name="check-circle" size={22} color={colors.primary} /> : undefined}

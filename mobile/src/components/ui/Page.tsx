@@ -38,6 +38,8 @@ type HeaderProps = {
   actions?: HeaderAction[];
   /** Élément libre à gauche du titre (logo…). */
   leading?: ReactNode;
+  /** Éléments libres à droite, après les actions (avatar de profil…). */
+  trailing?: ReactNode;
   /** Contenu supplémentaire sous le titre (recherche, filtres…). */
   children?: ReactNode;
   tone?: 'light' | 'dark';
@@ -72,7 +74,7 @@ export function IconAction({ action, tone = 'light' }: { action: HeaderAction; t
 
 /** En-tête d'écran unifié : retour, titre, sous-titre et actions accessibles. */
 export function PageHeader({
-  title, subtitle, back, onBack, actions = [], leading, children, tone = 'light',
+  title, subtitle, back, onBack, actions = [], leading, trailing, children, tone = 'light',
 }: HeaderProps) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -112,6 +114,7 @@ export function PageHeader({
           </View>
           <View style={styles.actions}>
             {actions.map((a) => <IconAction key={a.label} action={a} tone={tone} />)}
+            {trailing}
           </View>
         </View>
         {children ? <View style={styles.extra}>{children}</View> : null}

@@ -1,4 +1,5 @@
 import { api } from './client';
+import { appendFile, type UploadFile } from './upload';
 
 export interface Company {
   id: number;
@@ -21,5 +22,13 @@ export async function fetchCompany(): Promise<Company> {
 
 export async function updateCompany(payload: Partial<Company>): Promise<Company> {
   const { data } = await api.patch('/company/me/', payload);
+  return data;
+}
+
+/** Envoie le logo de l'entreprise (repris aussi par la boutique en ligne). */
+export async function uploadCompanyLogo(file: UploadFile): Promise<Company> {
+  const form = new FormData();
+  await appendFile(form, 'logo', file);
+  const { data } = await api.post('/company/me/logo/', form, { headers: { 'Content-Type': 'multipart/form-data' } });
   return data;
 }

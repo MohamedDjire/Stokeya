@@ -1,21 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Constants from 'expo-constants';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Page, { PageHeader } from '../components/ui/Page';
-import { Avatar, Badge, Card, ListItem, SectionHeader, type IconName } from '../components/ui/kit';
+import { Badge, Card, ListItem, SectionHeader, type IconName } from '../components/ui/kit';
 import { fetchSubscription, hasPlanFeature, type Subscription } from '../api/subscription';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { logout } from '../store/authSlice';
 import { hasModuleAccess } from '../utils/permissions';
 import { confirmAsync } from '../utils/alert';
 import { useOrders } from '../orders/OrdersProvider';
+import CompanyAvatar from '../components/brand/CompanyAvatar';
+import { AssistantBadge } from '../components/brand/AssistantMark';
+import FadeIn from '../components/ui/FadeIn';
 import { colors, radius, spacing, type } from '../theme/colors';
 import type { AppStackParamList } from '../navigation/types';
 
 type Route = Exclude<keyof AppStackParamList, 'MainTabs' | 'ProductEdit' | 'ShopOrderDetail'>;
-type Entry = { title: string; subtitle: string; icon: IconName; color: string; route: Route; show?: boolean; badge?: string };
+type Entry = { title: string; subtitle: string; icon: IconName; color: string; route: Route; show?: boolean; badge?: string; leading?: ReactNode };
 
 /** Annuaire de tous les modules, regroupés par usage. */
 export default function MoreScreen() {
@@ -77,8 +80,8 @@ export default function MoreScreen() {
       title: 'Compte & entreprise',
       items: [
         { title: 'Utilisateurs', subtitle: 'Équipe et droits d’accès', icon: 'account-key-outline', color: '#37474F', route: 'Users', show: can('users') || admin },
-        { title: 'Mon pack', subtitle: subscription?.plan?.name ? subscription.plan.name : 'Votre pack et vos limites', icon: 'crown-outline', color: '#B7791F', route: 'Subscription' },
-        { title: 'Assistant Stokeya', subtitle: 'Aide et réponses à vos questions', icon: 'robot-happy-outline', color: colors.primary, route: 'Assistant' },
+        { title: 'Abonnement', subtitle: subscription?.plan?.name ? `${subscription.plan.name} · payer ou renouveler` : 'Packs, paiement Wave, Orange Money, carte…', icon: 'crown-outline', color: '#B7791F', route: 'Subscription' },
+        { title: 'Assistant Stokeya', subtitle: 'Aide et réponses à vos questions', icon: 'chat-processing-outline', color: colors.primary, route: 'Assistant', leading: <AssistantBadge size={44} /> },
       ],
     },
   ];
@@ -93,7 +96,7 @@ export default function MoreScreen() {
   return (
     <Page header={<PageHeader title="Plus" subtitle="Tous vos outils Stokeya" back={false} />}>
       <Card onPress={() => navigation.navigate('Profile')} accessibilityLabel={`Mon profil, ${user?.full_name || user?.email}`} style={styles.profile}>
-        <Avatar name={user?.full_name || user?.email || '?'} size={52} />
+        <CompanyAvatar size={56} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.name} numberOfLines={1}>{user?.full_name || 'Mon profil'}</Text>
           <Text style={styles.email} numberOfLines={1}>{user?.email}</Text>
@@ -102,11 +105,11 @@ export default function MoreScreen() {
         <Text style={styles.edit}>Modifier</Text>
       </Card>
 
-      {groups.map((group) => {
+      {groups.map((group, gi) => {
         const items = group.items.filter((i) => i.show !== false);
         if (!items.length) return null;
         return (
-          <View key={group.title}>
+          <FadeIn key={group.title} index={gi + 1}>
             <SectionHeader title={group.title} />
             <View style={styles.group}>
               {items.map((item, idx) => (
@@ -116,6 +119,7 @@ export default function MoreScreen() {
                     title={item.title}
                     subtitle={item.subtitle}
                     icon={item.icon}
+                    leading={item.leading}
                     iconColor={item.color}
                     onPress={() => navigation.navigate(item.route as never)}
                     right={item.badge ? <Badge label={item.badge} tone="warning" /> : undefined}
@@ -123,7 +127,7 @@ export default function MoreScreen() {
                 </View>
               ))}
             </View>
-          </View>
+          </FadeIn>
         );
       })}
 

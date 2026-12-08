@@ -6,6 +6,9 @@ import { TextInput } from 'react-native-paper';
 import Page, { PageHeader } from '../components/ui/Page';
 import { Button, Chip, ChipRow, EmptyState, LoadingView, Notice, Segmented } from '../components/ui/kit';
 import { Field, FormSection, SwitchRow } from '../components/ui/forms';
+import PickerField from '../components/ui/PickerField';
+import OperatorLogo from '../components/brand/OperatorLogo';
+import { MOBILE_MONEY_CHOICES, OPERATORS } from '../payments/operators';
 import {
   fetchOnlineShop,
   removeOnlineShopImage,
@@ -46,6 +49,8 @@ type Form = {
   payment_timing: PaymentTiming;
   wave_number: string;
   orange_money_number: string;
+  mobile_money_operator: string;
+  mobile_money_number: string;
   accept_cod: boolean;
   accept_wave: boolean;
   accept_orange_money: boolean;
@@ -75,6 +80,8 @@ function toForm(s: OnlineShop): Form {
     payment_timing: s.payment_timing || 'on_delivery',
     wave_number: s.wave_number || '',
     orange_money_number: s.orange_money_number || '',
+    mobile_money_operator: s.mobile_money_operator || '',
+    mobile_money_number: s.mobile_money_number || '',
     accept_cod: s.accept_cod !== false,
     accept_wave: Boolean(s.accept_wave),
     accept_orange_money: Boolean(s.accept_orange_money),
@@ -399,11 +406,33 @@ export default function OnlineShopScreen() {
         />
         {errors.payment_timing ? <Text style={styles.error}>{errors.payment_timing}</Text> : null}
         <View style={{ height: spacing.md }} />
-        <SwitchRow title="Espèces à la livraison" description="Le livreur encaisse à la remise." value={form.accept_cod} onValueChange={(v) => set('accept_cod', v)} />
-        <SwitchRow title="Wave" description="Le client envoie le montant sur votre numéro Wave." value={form.accept_wave} onValueChange={(v) => set('accept_wave', v)} />
+        <SwitchRow leading={<View style={styles.cod}><MaterialCommunityIcons name="cash" size={22} color={colors.success} /></View>} title="Espèces à la livraison" description="Le livreur encaisse à la remise." value={form.accept_cod} onValueChange={(v) => set('accept_cod', v)} />
+        <SwitchRow leading={<OperatorLogo code="wave" size={34} />} title="Wave" description="Le client envoie le montant sur votre numéro Wave." value={form.accept_wave} onValueChange={(v) => set('accept_wave', v)} />
         {form.accept_wave ? <Field label="Numéro Wave" keyboardType="phone-pad" value={form.wave_number} onChangeText={(v) => set('wave_number', v)} error={errors.wave_number} /> : null}
-        <SwitchRow title="Orange Money" description="Le client envoie le montant sur votre numéro Orange Money." value={form.accept_orange_money} onValueChange={(v) => set('accept_orange_money', v)} />
+        <SwitchRow leading={<OperatorLogo code="orange_money" size={34} />} title="Orange Money" description="Le client envoie le montant sur votre numéro Orange Money." value={form.accept_orange_money} onValueChange={(v) => set('accept_orange_money', v)} />
         {form.accept_orange_money ? <Field label="Numéro Orange Money" keyboardType="phone-pad" value={form.orange_money_number} onChangeText={(v) => set('orange_money_number', v)} error={errors.orange_money_number} /> : null}
+        <Text style={[styles.label, { marginTop: spacing.md }]}>Autre Mobile Money</Text>
+        <PickerField
+          label="Opérateur"
+          placeholder="MTN, Moov, Free, Airtel…"
+          value={form.mobile_money_operator || null}
+          onChange={(v) => set('mobile_money_operator', (v || '') as string)}
+          allowClear
+          options={MOBILE_MONEY_CHOICES.filter((c) => c !== 'orange_money').map((code) => ({
+            value: code,
+            label: OPERATORS[code].label,
+            subtitle: OPERATORS[code].countries,
+            leading: <OperatorLogo code={code} size={40} />,
+          }))}
+        />
+        {form.mobile_money_operator ? (
+          <Field
+            label={`Numéro ${OPERATORS[form.mobile_money_operator as keyof typeof OPERATORS]?.label || 'Mobile Money'}`}
+            keyboardType="phone-pad"
+            value={form.mobile_money_number}
+            onChangeText={(v) => set('mobile_money_number', v)}
+          />
+        ) : null}
         {errors.accept ? <Text style={styles.error}>{errors.accept}</Text> : null}
       </FormSection>
 
@@ -425,6 +454,7 @@ export default function OnlineShopScreen() {
 }
 
 const styles = StyleSheet.create({
+  cod: { width: 34, height: 34, borderRadius: 9, backgroundColor: colors.successSoft, alignItems: 'center', justifyContent: 'center' },
   label: { ...type.caption, color: colors.textMuted, marginBottom: spacing.sm },
   error: { ...type.small, color: colors.error, marginTop: spacing.xs },
   preview: { height: 170, borderRadius: radius.xl, overflow: 'hidden', padding: spacing.md, justifyContent: 'flex-end', marginBottom: spacing.md },

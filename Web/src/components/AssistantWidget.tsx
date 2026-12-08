@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  Avatar,
   Box,
   ButtonBase,
   Fab,
@@ -15,7 +14,6 @@ import {
   useTheme,
 } from '@mui/material';
 import { keyframes } from '@mui/system';
-import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import CloseIcon from '@mui/icons-material/Close';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
@@ -34,6 +32,7 @@ import {
 } from '../assistant/knowledge';
 import type { Subscription } from '../api/subscription';
 import { formatDate } from '../utils/format';
+import { AssistantBadge } from '../brand/AssistantMark';
 
 export const OPEN_ASSISTANT_EVENT = 'stokeya:open-assistant';
 export const openAssistant = () => window.dispatchEvent(new Event(OPEN_ASSISTANT_EVENT));
@@ -289,9 +288,9 @@ export default function AssistantWidget({ firstName, subscription, hideFab }: Pr
         }}
       >
         <Box sx={{ position: 'relative' }}>
-          <Avatar sx={{ width: 38, height: 38, bgcolor: 'rgba(255,255,255,.18)' }}>
-            <SmartToyOutlinedIcon fontSize="small" />
-          </Avatar>
+          <Box sx={{ width: 40, height: 40, borderRadius: '12px', boxShadow: '0 0 0 2px rgba(255,255,255,.35)' }}>
+            <AssistantBadge size={40} />
+          </Box>
           <Box sx={{ position: 'absolute', right: 0, bottom: 0, width: 10, height: 10, borderRadius: '5px', bgcolor: '#4ADE80', border: '2px solid', borderColor: 'primary.main' }} />
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -458,7 +457,7 @@ export default function AssistantWidget({ firstName, subscription, hideFab }: Pr
               '&:hover': { bgcolor: 'primary.dark', transform: 'scale(1.06)' },
             }}
           >
-            <SmartToyOutlinedIcon />
+            <AssistantBadge size={56} round />
           </Fab>
         </Tooltip>
       )}
@@ -469,9 +468,7 @@ export default function AssistantWidget({ firstName, subscription, hideFab }: Pr
 function BotBubble({ children }: { children: ReactNode }) {
   return (
     <Stack direction="row" spacing={1} alignItems="flex-end" sx={{ maxWidth: '92%', animation: `${msgIn} .3s ${EASE}` }}>
-      <Avatar sx={{ width: 26, height: 26, bgcolor: 'primary.main', flexShrink: 0 }}>
-        <SmartToyOutlinedIcon sx={{ fontSize: 15 }} />
-      </Avatar>
+      <AssistantBadge size={28} round />
       <Box sx={{ px: 1.75, py: 1.25, borderRadius: '16px 16px 16px 4px', bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', minWidth: 0 }}>
         {children}
       </Box>

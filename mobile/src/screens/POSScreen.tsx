@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+import OperatorLogo from '../components/brand/OperatorLogo';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Print from 'expo-print';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -245,9 +247,15 @@ export default function POSScreen() {
       resetSale();
       if (payMethod === 'mobile_money') {
         const url = webPaymentUrl(`/payment/sale/${sale.id}`);
-        Alert.alert('Paiement Mobile Money', `Vente ${sale.reference} créée. Ouvrez le paiement Wave / Orange Money pour le client.`, [
+        Alert.alert('Paiement Mobile Money', `Vente ${sale.reference} créée. Ouvrez le paiement (Wave, Orange Money, MTN, Moov, carte) pour le client.`, [
           { text: 'Plus tard', style: 'cancel' },
-          { text: 'Ouvrir le paiement', onPress: () => void Linking.openURL(url) },
+          {
+            text: 'Ouvrir le paiement',
+            onPress: () => {
+              if (Platform.OS === 'web') void Linking.openURL(url);
+              else void WebBrowser.openBrowserAsync(url, { toolbarColor: colors.secondary, controlsColor: '#fff', showTitle: true }).catch(() => Linking.openURL(url));
+            },
+          },
         ]);
       } else {
         Alert.alert(
@@ -566,7 +574,7 @@ export default function POSScreen() {
           onChange={setPayMethod}
           options={[
             { value: 'cash', label: 'Espèces', icon: 'cash' },
-            { value: 'mobile_money', label: 'Wave / OM', icon: 'cellphone' },
+            { value: 'mobile_money', label: 'Mobile Money', icon: 'cellphone' },
           ]}
           style={{ marginBottom: spacing.md }}
         />
@@ -589,7 +597,14 @@ export default function POSScreen() {
             ) : null}
           </>
         ) : (
-          <Notice tone="info" message="La vente est créée puis la page de paiement Wave / Orange Money s’ouvre pour le client." />
+          <View style={styles.mmBox}>
+            <View style={styles.mmLogos}>
+              {(['wave', 'orange_money', 'mtn_money', 'moov_money', 'free_money', 'card'] as const).map((c) => (
+                <OperatorLogo key={c} code={c} size={36} />
+              ))}
+            </View>
+            <Text style={styles.mmText}>La vente est créée, puis la page de paiement sécurisée s’ouvre : le client paie avec Wave, Orange Money, MTN, Moov ou par carte.</Text>
+          </View>
         )}
       </Sheet>
 
@@ -624,6 +639,9 @@ export default function POSScreen() {
 }
 
 const styles = StyleSheet.create({
+  mmBox: { padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, gap: spacing.sm },
+  mmLogos: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  mmText: { ...type.small, color: colors.textMuted },
   pressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
   registerCard: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm, margin: spacing.md, marginBottom: 0, padding: spacing.sm + 2,

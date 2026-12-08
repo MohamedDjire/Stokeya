@@ -34,6 +34,7 @@ class OnlineShopSerializer(serializers.ModelSerializer):
             'social_facebook', 'social_instagram', 'social_tiktok',
             'terms_of_sale', 'return_policy', 'show_prices', 'show_stock',
             'payment_timing', 'wave_number', 'orange_money_number',
+            'mobile_money_operator', 'mobile_money_number',
             'accept_cod', 'accept_wave', 'accept_orange_money',
             'fulfillment_branch', 'fulfillment_branch_name', 'company_name',
             'shop_url', 'short_url', 'created_at', 'updated_at',
@@ -138,6 +139,7 @@ class ShopInfoSerializer(serializers.ModelSerializer):
             'maps_url', 'hours', 'social_facebook', 'social_instagram', 'social_tiktok',
             'terms_of_sale', 'return_policy', 'show_prices', 'show_stock',
             'payment_timing', 'wave_number', 'orange_money_number',
+            'mobile_money_operator', 'mobile_money_number',
             'accept_cod', 'accept_wave', 'accept_orange_money',
             'company_name', 'currency',
             # legacy aliases for existing frontends

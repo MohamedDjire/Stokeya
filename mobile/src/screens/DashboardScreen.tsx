@@ -1,12 +1,16 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation, type CompositeNavigationProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import Page, { PageHeader } from '../components/ui/Page';
-import { Card, ListItem, LoadingView, Notice, SectionHeader, Segmented, StatTile, type IconName } from '../components/ui/kit';
+import { Card, ListItem, LoadingView, Notice, PressableScale, SectionHeader, Segmented, StatTile, type IconName } from '../components/ui/kit';
+import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import CountUp from '../components/ui/CountUp';
+import CompanyAvatar from '../components/brand/CompanyAvatar';
+import { AssistantGlyph } from '../components/brand/AssistantMark';
 import OfflineBanner from '../components/OfflineBanner';
 import PendingOrdersCard from '../orders/PendingOrdersCard';
 import { useOrders } from '../orders/OrdersProvider';
@@ -98,10 +102,28 @@ export default function DashboardScreen() {
           title={`${greeting()}${firstName ? `, ${firstName}` : ''}`}
           subtitle={new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}
           leading={<View style={styles.logo}><StokeyaGlyph size={32} /></View>}
-          actions={[
-            { icon: 'robot-happy-outline', label: 'Assistant Stokeya', onPress: () => navigation.navigate('Assistant'), color: colors.primary },
-            { icon: 'account-circle-outline', label: 'Mon profil', onPress: () => navigation.navigate('Profile') },
-          ]}
+          trailing={(
+            <View style={styles.headerRight}>
+              <PressableScale
+                scaleTo={0.9}
+                onPress={() => { tap(); navigation.navigate('Assistant'); }}
+                accessibilityRole="button"
+                accessibilityLabel="Assistant Stokeya"
+                style={styles.assistantBtn}
+              >
+                <AssistantGlyph size={24} />
+              </PressableScale>
+              <PressableScale
+                scaleTo={0.9}
+                onPress={() => { tap(); navigation.navigate('Profile'); }}
+                accessibilityRole="button"
+                accessibilityLabel={`Mon profil${user?.company_name ? `, ${user.company_name}` : ''}`}
+                hitSlop={4}
+              >
+                <CompanyAvatar size={40} />
+              </PressableScale>
+            </View>
+          )}
         />
       )}
       refreshing={refreshing}
@@ -120,11 +142,35 @@ export default function DashboardScreen() {
 
           {/* Chiffre du jour */}
           <FadeIn>
-          <View style={[styles.hero, shadow(2)]}>
-            <Text style={styles.heroLabel}>Ventes aujourd’hui</Text>
-            <Text style={styles.heroValue} accessibilityLabel={`Ventes aujourd’hui : ${formatMoney(data?.revenue_today)}`} adjustsFontSizeToFit numberOfLines={1}>
-              {formatMoney(data?.revenue_today)}
-            </Text>
+          <View style={[styles.hero, shadow(3)]}>
+            {/* Fond dégradé et formes décoratives (rendu identique Android / iOS / web) */}
+            <Svg style={StyleSheet.absoluteFill} preserveAspectRatio="none" viewBox="0 0 400 200">
+              <Defs>
+                <LinearGradient id="hero-bg" x1="0" y1="0" x2="1" y2="1">
+                  <Stop offset="0" stopColor="#0B1F3A" />
+                  <Stop offset="0.6" stopColor="#0F3B5F" />
+                  <Stop offset="1" stopColor="#0F766E" />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="400" height="200" fill="url(#hero-bg)" />
+              <Circle cx="360" cy="10" r="90" fill="#14B8A6" opacity={0.18} />
+              <Circle cx="390" cy="170" r="60" fill="#3B82F6" opacity={0.16} />
+              <Circle cx="20" cy="210" r="70" fill="#22C55E" opacity={0.08} />
+            </Svg>
+            <View style={styles.heroTop}>
+              <Text style={styles.heroLabel}>Ventes aujourd’hui</Text>
+              <View style={styles.live}>
+                <View style={styles.liveDot} />
+                <Text style={styles.liveText}>En direct</Text>
+              </View>
+            </View>
+            <CountUp
+              value={Number(data?.revenue_today) || 0}
+              format={(n) => formatMoney(n)}
+              style={styles.heroValue}
+              adjustsFontSizeToFit
+              numberOfLines={1}
+            />
             <View style={styles.heroRow}>
               <View style={styles.heroPill}>
                 <MaterialCommunityIcons name="receipt-text-outline" size={14} color="#fff" />
@@ -141,24 +187,26 @@ export default function DashboardScreen() {
           {/* Actions rapides */}
           <FadeIn index={1} style={styles.actions}>
             {quickActions.filter((a) => a.show).map((a) => (
-              <Pressable
+              <PressableScale
                 key={a.label}
+                scaleTo={0.94}
+                wrapperStyle={styles.actionWrap}
                 onPress={() => { tap(); a.onPress(); }}
                 accessibilityRole="button"
                 accessibilityLabel={a.label}
-                style={({ pressed }) => [styles.action, pressed && { opacity: 0.7, transform: [{ scale: 0.97 }] }]}
+                style={({ pressed }) => [styles.action, shadow(1), pressed && { backgroundColor: colors.surfaceAlt }]}
               >
-                <View style={[styles.actionIcon, { backgroundColor: `${a.color}17` }]}>
-                  <MaterialCommunityIcons name={a.icon} size={24} color={a.color} />
+                <View style={[styles.actionIcon, { backgroundColor: a.color }]}>
+                  <MaterialCommunityIcons name={a.icon} size={22} color="#fff" />
                 </View>
                 <Text style={styles.actionLabel} numberOfLines={2} maxFontSizeMultiplier={1.3}>{a.label}</Text>
-              </Pressable>
+              </PressableScale>
             ))}
           </FadeIn>
 
           {/* Indicateurs */}
           <SectionHeader title="Votre activité" action="Rapports" onAction={() => navigation.navigate('Reports')} />
-          <View style={styles.grid}>
+          <FadeIn index={2} style={styles.grid}>
             <StatTile label="Valeur du stock" value={formatMoneyCompact(overview?.stock_value)} icon="cash-multiple" color={colors.primary} onPress={() => navigation.navigate('Stock')} style={styles.tile} />
             <StatTile label="Produits" value={formatNumber(data?.products_count || 0)} icon="package-variant" color={colors.secondary} onPress={() => navigation.navigate('Produits')} style={styles.tile} />
             <StatTile
@@ -179,7 +227,7 @@ export default function DashboardScreen() {
               onPress={() => navigation.navigate('Stock')}
               style={styles.tile}
             />
-          </View>
+          </FadeIn>
 
           {/* Tendance */}
           {charts ? (
@@ -295,9 +343,21 @@ export default function DashboardScreen() {
 
 const styles = StyleSheet.create({
   logo: { marginLeft: spacing.sm },
-  hero: {
-    backgroundColor: colors.secondary, borderRadius: radius.xl, padding: spacing.lg, marginBottom: spacing.md,
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginRight: spacing.xs },
+  assistantBtn: {
+    width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.primarySoft,
   },
+  hero: {
+    backgroundColor: colors.secondary, borderRadius: radius.xl, padding: spacing.lg, marginBottom: spacing.md, overflow: 'hidden',
+  },
+  heroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  live: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingVertical: 3,
+    borderRadius: radius.pill, backgroundColor: 'rgba(74,222,128,0.16)',
+  },
+  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#4ADE80' },
+  liveText: { color: '#BBF7D0', fontSize: 11, fontWeight: '700' },
   heroLabel: { ...type.caption, color: 'rgba(255,255,255,0.75)', textTransform: 'uppercase', letterSpacing: 0.8 },
   heroValue: { fontSize: 34, lineHeight: 42, fontWeight: '800', color: '#fff', letterSpacing: -0.8, marginTop: 4 },
   heroRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md },
@@ -307,11 +367,12 @@ const styles = StyleSheet.create({
   },
   heroPillText: { color: '#fff', fontSize: 13, fontWeight: '700' },
   actions: { flexDirection: 'row', gap: spacing.sm },
+  actionWrap: { flex: 1 },
   action: {
-    flex: 1, alignItems: 'center', gap: 6, paddingVertical: spacing.md - 2, paddingHorizontal: 4,
+    flexGrow: 1, alignItems: 'center', gap: 6, paddingVertical: spacing.md - 2, paddingHorizontal: 4,
     borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, minHeight: 96,
   },
-  actionIcon: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
+  actionIcon: { width: 46, height: 46, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   actionLabel: { fontSize: 12, fontWeight: '700', color: colors.text, textAlign: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm + 2 },
   tile: { flexBasis: '46%', flexGrow: 1 },
