@@ -44,6 +44,14 @@ export function unitPrice(p: ShopProduct, qty: number): number {
   return priceForQty(Number(p.price || 0), shopTiers(p), qty);
 }
 
+/** Quantité maximale qu'un client peut commander (Infinity si inconnue). */
+export function maxOrderQty(p: ShopProduct): number {
+  if (p.in_stock === false || p.stock_status === 'out_of_stock') return 0;
+  const m = p.max_qty ?? p.stock_available;
+  if (m == null || !Number.isFinite(Number(m))) return Infinity;
+  return Math.max(0, Math.floor(Number(m)));
+}
+
 /** Délai du défilement automatique des photos produit. */
 export const GALLERY_AUTOPLAY_MS = 3000;
 

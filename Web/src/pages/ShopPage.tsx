@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Alert, Box, Container, Skeleton, Snackbar, Stack, Typography } from '@mui/material';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
 import {
   createShopOrder,
@@ -30,9 +31,49 @@ import {
   ShopOrderSuccessDialog,
   type CheckoutForm,
 } from '../components/shop/ShopCartDialogs';
-import { unitPrice, availablePaymentMethods } from '../components/shop/utils';
+import { unitPrice, availablePaymentMethods, maxOrderQty } from '../components/shop/utils';
 import { shopPrimary } from '../components/shop/shopTheme';
 import { useLocale } from '../locale/useLocale';
+
+/** Panier gardé dans le navigateur : il survit à un retour arrière, un rechargement
+ *  ou un passage par l'application de paiement (Wave, Orange Money…). */
+const CART_TTL_MS = 7 * 24 * 3600 * 1000;
+const cartKey = (slug: string) => `stokeya.shopCart.${slug}`;
+
+interface SavedCart {
+  at: number;
+  cart: Record<number, number>;
+  products: Record<number, ShopProduct>;
+  options: Record<number, Record<string, string>>;
+  form?: Partial<CheckoutForm>;
+}
+
+function loadCart(slug: string): SavedCart | null {
+  try {
+    const raw = window.localStorage.getItem(cartKey(slug));
+    if (!raw) return null;
+    const data = JSON.parse(raw) as SavedCart;
+    if (!data || typeof data !== 'object' || Date.now() - (data.at || 0) > CART_TTL_MS) return null;
+    return {
+      at: data.at,
+      cart: data.cart && typeof data.cart === 'object' ? data.cart : {},
+      products: data.products && typeof data.products === 'object' ? data.products : {},
+      options: data.options && typeof data.options === 'object' ? data.options : {},
+      form: data.form && typeof data.form === 'object' ? data.form : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveCart(slug: string, data: Omit<SavedCart, 'at'> | null) {
+  try {
+    if (!data) window.localStorage.removeItem(cartKey(slug));
+    else window.localStorage.setItem(cartKey(slug), JSON.stringify({ ...data, at: Date.now() }));
+  } catch {
+    /* stockage plein ou désactivé : le panier reste au moins en mémoire */
+  }
+}
 
 const checkoutEmpty: CheckoutForm = {
   customer_name: '',
@@ -85,13 +126,16 @@ export default function ShopPage() {
   const [trackResult, setTrackResult] = useState<ShopOrderResult | null>(null);
   const [trackError, setTrackError] = useState<string | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; warn?: boolean } | null>(null);
   const filtersTouched = useRef(false);
+  /** Le panier enregistré n'est réécrit qu'une fois restauré (sinon on l'effacerait au chargement). */
+  const [cartReady, setCartReady] = useState(false);
 
   const primary = shopPrimary(shop?.primary_color);
 
   useEffect(() => {
     setLoading(true);
+    setCartReady(false);
     setShopError(null);
     setShopClosed(false);
     setSelectedProduct(null);
@@ -114,6 +158,29 @@ export default function ShopPage() {
         const init: Record<number, number> = {};
         list.forEach((p) => { init[p.id] = 1; });
         setQtys(init);
+
+        // Panier précédent : on le reprend avec les prix et stocks à jour.
+        const saved = loadCart(s.slug);
+        if (saved) {
+          const fresh = new Map(list.map((p) => [p.id, p]));
+          const nextCart: Record<number, number> = {};
+          const nextProducts: Record<number, ShopProduct> = {};
+          Object.entries(saved.cart).forEach(([id, qty]) => {
+            const pid = Number(id);
+            const product = fresh.get(pid) || saved.products[pid];
+            const q = Math.floor(Number(qty) || 0);
+            if (!product || q <= 0) return;
+            const capped = Math.min(q, maxOrderQty(product));
+            if (capped <= 0) return;
+            nextCart[pid] = capped;
+            nextProducts[pid] = product;
+          });
+          setCart(nextCart);
+          setCartProducts(nextProducts);
+          setCartOptions(saved.options || {});
+          if (saved.form) setCheckoutForm((f) => ({ ...f, ...saved.form }));
+        }
+        setCartReady(true);
       })
       .catch((err) => {
         const closed = getApiErrorCode(err) === 'shop_closed'
@@ -172,7 +239,9 @@ export default function ShopPage() {
         setQtys((q) => ({ ...q, [detail.id]: q[detail.id] || 1 }));
       } catch (err) {
         if (cancelled) return;
-        setShopError(getApiErrorMessage(err, tr('Produit introuvable.')));
+        // Lien vers un produit retiré : on reste sur la boutique au lieu d'afficher une erreur.
+        setToast({ text: getApiErrorMessage(err, tr('Ce produit n’est plus disponible.')), warn: true });
+        navigate(slug ? `/shop/${shop.slug}` : `/s/${code}`, { replace: true });
       }
     };
     void openFromListOrApi();
@@ -180,6 +249,51 @@ export default function ShopPage() {
     // Intentionally omit `products` to avoid reopening on every catalog refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shop?.slug, linkedProductId, loading, tr]);
+
+  useEffect(() => {
+    if (!shop || !cartReady) return;
+    const hasItems = Object.values(cart).some((q) => q > 0);
+    const { payment_reference: _ref, ...form } = checkoutForm;
+    void _ref;
+    saveCart(shop.slug, hasItems || form.customer_name || form.customer_phone
+      ? { cart, products: cartProducts, options: cartOptions, form }
+      : null);
+  }, [shop, cartReady, cart, cartProducts, cartOptions, checkoutForm]);
+
+  /* Bouton « retour » du téléphone : il ferme le panier / la validation au lieu de quitter
+   * la boutique (ce qui faisait perdre la commande en cours). */
+  const overlayOpen = cartOpen || checkoutOpen;
+  const overlayPushed = useRef(false);
+  const submittingRef = useRef(false);
+  submittingRef.current = submitting;
+  useEffect(() => {
+    if (overlayOpen && !overlayPushed.current) {
+      window.history.pushState({ ...(window.history.state || {}), shopOverlay: true }, '');
+      overlayPushed.current = true;
+    } else if (!overlayOpen && overlayPushed.current) {
+      overlayPushed.current = false;
+      window.history.back();
+    }
+  }, [overlayOpen]);
+  useEffect(() => {
+    const onPop = () => {
+      if (!overlayPushed.current) return;
+      if (submittingRef.current) {
+        // Envoi en cours : on reste sur la validation.
+        window.history.pushState({ ...(window.history.state || {}), shopOverlay: true }, '');
+        return;
+      }
+      overlayPushed.current = false;
+      setCheckoutOpen(false);
+      setCartOpen(false);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const productById = (id: number) => cartProducts[id]
+    || products.find((p) => p.id === id)
+    || allProducts.find((p) => p.id === id);
 
   const shopBasePath = shop
     ? (slug ? `/shop/${shop.slug}` : code ? `/s/${code}` : `/shop/${shop.slug}`)
@@ -219,19 +333,44 @@ export default function ShopPage() {
   }, 0);
   const grandTotal = subtotalHt + taxTotal;
 
+  const stockLimitText = (max: number) => (max <= 0
+    ? tr('Ce produit est en rupture de stock.')
+    : max === 1
+      ? tr('Stock limité : il ne reste qu’un seul article.')
+      : `${tr('Stock limité : il ne reste que')} ${max} ${tr('articles.')}`);
+
   const addToCart = (product: ShopProduct, qty?: number, selections?: Record<string, string>) => {
-    const q = Math.max(1, qty ?? qtys[product.id] ?? 1);
+    const want = Math.max(1, qty ?? qtys[product.id] ?? 1);
+    const max = maxOrderQty(product);
+    const already = cart[product.id] || 0;
+    const room = Math.max(0, max - already);
+    if (room <= 0) {
+      setToast({
+        text: max > 0 ? `${tr('Tout le stock disponible est déjà dans votre panier')} (${max}).` : stockLimitText(0),
+        warn: true,
+      });
+      return;
+    }
+    const q = Math.min(want, room);
     setCartProducts((prev) => ({ ...prev, [product.id]: product }));
     setCart((prev) => ({ ...prev, [product.id]: (prev[product.id] || 0) + q }));
     if (selections && Object.keys(selections).length > 0) {
       setCartOptions((prev) => ({ ...prev, [product.id]: selections }));
     }
-    setToast(`${product.name} — ${tr('ajouté au panier')}`);
+    setQtys((prev) => ({ ...prev, [product.id]: 1 }));
+    setToast(q < want
+      ? { text: stockLimitText(max), warn: true }
+      : { text: `${product.name} — ${tr('ajouté au panier')}` });
   };
 
   const setCartQty = (productId: number, qty: number) => {
-    setCart((prev) => ({ ...prev, [productId]: Math.max(0, qty) }));
+    const product = productById(productId);
+    const max = product ? maxOrderQty(product) : Infinity;
+    const next = Math.max(0, Math.min(Math.floor(qty) || 0, max));
+    if (qty > max) setToast({ text: stockLimitText(max), warn: true });
+    setCart((prev) => ({ ...prev, [productId]: next }));
   };
+
 
   const addQuick = async () => {
     if (!shop || !quickCode.trim()) return;
@@ -249,7 +388,11 @@ export default function ShopPage() {
   const openCheckout = () => {
     if (!shop) return;
     const methods = availablePaymentMethods(shop);
-    setCheckoutForm({ ...checkoutEmpty, payment_method: methods[0]?.value || 'cod' });
+    // On garde ce que le client a déjà saisi (nom, téléphone, adresse…).
+    setCheckoutForm((f) => (methods.some((m) => m.value === f.payment_method)
+      ? f
+      : { ...f, payment_method: methods[0]?.value || 'cod' }));
+    setSubmitError(null);
     setCheckoutOpen(true);
   };
 
@@ -272,6 +415,11 @@ export default function ShopPage() {
       setSubmitError(tr('Indiquez la référence de votre paiement mobile.'));
       return;
     }
+    const over = lines.find((l) => l.qty > maxOrderQty(l.product));
+    if (over) {
+      setSubmitError(`${over.product.name} : ${stockLimitText(maxOrderQty(over.product))}`);
+      return;
+    }
     setSubmitting(true);
     try {
       const result = await createShopOrder(shop.slug, {
@@ -292,10 +440,18 @@ export default function ShopPage() {
       });
       setOrderResult(result);
       setCart({});
+      setCartProducts({});
       setCartOptions({});
       setCheckoutOpen(false);
       setCartOpen(false);
-      setCheckoutForm(checkoutEmpty);
+      // Coordonnées gardées pour la prochaine commande ; le reste repart à zéro.
+      setCheckoutForm((f) => ({
+        ...checkoutEmpty,
+        customer_name: f.customer_name,
+        customer_phone: f.customer_phone,
+        customer_address: f.customer_address,
+        city: f.city,
+      }));
     } catch (err) {
       setSubmitError(getApiErrorMessage(err));
     } finally {
@@ -472,6 +628,8 @@ export default function ShopPage() {
         open={checkoutOpen}
         shop={shop}
         form={checkoutForm}
+        lines={lines}
+        cartOptions={cartOptions}
         grandTotal={grandTotal}
         submitting={submitting}
         submitError={submitError}
@@ -489,7 +647,7 @@ export default function ShopPage() {
 
       <Snackbar
         open={Boolean(toast)}
-        autoHideDuration={1800}
+        autoHideDuration={toast?.warn ? 3200 : 1800}
         onClose={() => setToast(null)}
         anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
         sx={{ top: { xs: 72, md: 84 } }}
@@ -503,8 +661,12 @@ export default function ShopPage() {
             boxShadow: '0 10px 30px rgba(15,27,36,.28)', maxWidth: '92vw',
           }}
         >
-          <CheckCircleIcon sx={{ fontSize: 19, color: '#4ADE80' }} />
-          <Typography noWrap sx={{ fontSize: '0.85rem', fontWeight: 600 }}>{toast}</Typography>
+          {toast?.warn
+            ? <InfoOutlinedIcon sx={{ fontSize: 19, color: '#FBBF24' }} />
+            : <CheckCircleIcon sx={{ fontSize: 19, color: '#4ADE80' }} />}
+          <Typography sx={{ fontSize: '0.85rem', fontWeight: 600, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+            {toast?.text}
+          </Typography>
         </Stack>
       </Snackbar>
 
@@ -512,7 +674,10 @@ export default function ShopPage() {
         open={Boolean(selectedProduct)}
         shop={shop}
         product={selectedProduct}
-        qty={selectedProduct ? (qtys[selectedProduct.id] || 1) : 1}
+        qty={selectedProduct
+          ? Math.max(1, Math.min(qtys[selectedProduct.id] || 1, maxOrderQty(selectedProduct) - (cart[selectedProduct.id] || 0)))
+          : 1}
+        inCart={selectedProduct ? (cart[selectedProduct.id] || 0) : 0}
         onQtyChange={(qty) => {
           if (!selectedProduct) return;
           setQtys((q) => ({ ...q, [selectedProduct.id]: qty }));

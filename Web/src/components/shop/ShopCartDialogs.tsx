@@ -1,5 +1,5 @@
 import {
-  Alert, Avatar, Badge, Box, Button, ButtonBase, CircularProgress, Dialog, DialogContent, Drawer,
+  Alert, Avatar, Badge, Box, Button, ButtonBase, CircularProgress, Collapse, Dialog, DialogContent, Drawer,
   Fab, IconButton, Slide, Stack, TextField, Typography, alpha, keyframes, useMediaQuery, useTheme, Zoom,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
@@ -12,10 +12,13 @@ import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined
 import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import { useState } from 'react';
 import { formatItemOptions, type ShopInfo, type ShopOrderResult } from '../../api/shop';
 import { formatCurrency, formatNumber } from '../../utils/format';
-import { availablePaymentMethods, shopImageUrl, unitPrice, type ShopPaymentChoice } from './utils';
+import { availablePaymentMethods, maxOrderQty, shopImageUrl, unitPrice, type ShopPaymentChoice } from './utils';
 import type { CartLine } from './ShopQuickOrder';
 import { SHOP, SHOP_EASE, safeAlpha, shopPrimary } from './shopTheme';
 import QtyInput from '../QtyInput';
@@ -119,6 +122,8 @@ export function ShopCartDialog({
             {lines.map((l) => {
               const opts = formatItemOptions(cartOptions?.[l.product.id]);
               const unit = unitPrice(l.product, l.qty);
+              const max = maxOrderQty(l.product);
+              const atMax = l.qty >= max;
               return (
                 <Stack key={l.product.id} direction="row" spacing={1.5} sx={{ py: 1.75 }}>
                   <Avatar
@@ -150,8 +155,8 @@ export function ShopCartDialog({
                         <IconButton size="small" onClick={() => onSetQty(l.product.id, l.qty - 1)} aria-label={tr('Moins')}>
                           <RemoveIcon sx={{ fontSize: 15 }} />
                         </IconButton>
-                        <QtyInput value={l.qty} onChange={(q) => onSetQty(l.product.id, q)} ariaLabel={`${tr('Quantité')} ${l.product.name}`} sx={{ fontSize: '0.85rem' }} />
-                        <IconButton size="small" onClick={() => onSetQty(l.product.id, l.qty + 1)} aria-label={tr('Plus')}>
+                        <QtyInput value={l.qty} onChange={(q) => onSetQty(l.product.id, q)} max={Number.isFinite(max) ? Math.max(1, max) : undefined} ariaLabel={`${tr('Quantité')} ${l.product.name}`} sx={{ fontSize: '0.85rem' }} />
+                        <IconButton size="small" disabled={atMax} onClick={() => onSetQty(l.product.id, l.qty + 1)} aria-label={tr('Plus')}>
                           <AddIcon sx={{ fontSize: 15 }} />
                         </IconButton>
                       </Stack>
@@ -159,6 +164,11 @@ export function ShopCartDialog({
                         {formatCurrency(unit * l.qty)}
                       </Typography>
                     </Stack>
+                    {atMax && Number.isFinite(max) && (
+                      <Typography sx={{ mt: 0.5, fontSize: '0.72rem', fontWeight: 600, color: '#B45309' }}>
+                        {max === 1 ? tr('Dernier article disponible') : `${tr('Maximum disponible')} : ${formatNumber(max)}`}
+                      </Typography>
+                    )}
                   </Box>
                 </Stack>
               );
@@ -197,6 +207,8 @@ interface CheckoutProps {
   open: boolean;
   shop: ShopInfo;
   form: CheckoutForm;
+  lines?: CartLine[];
+  cartOptions?: Record<number, Record<string, string>>;
   grandTotal: number;
   submitting: boolean;
   submitError: string | null;
@@ -257,7 +269,7 @@ function SectionTitle({ n, children }: { n: number; children: React.ReactNode })
 }
 
 export function ShopCheckoutDialog({
-  open, shop, form, grandTotal, submitting, submitError, onClose, onChange, onSubmit,
+  open, shop, form, lines = [], cartOptions, grandTotal, submitting, submitError, onClose, onChange, onSubmit,
 }: CheckoutProps) {
   const { tr, version } = useLocale();
   void version;
@@ -269,6 +281,8 @@ export function ShopCheckoutDialog({
     ? shop.wave_number
     : form.payment_method === 'orange_money' ? shop.orange_money_number : null;
   const [copied, setCopied] = useState(false);
+  const [recapOpen, setRecapOpen] = useState(false);
+  const itemCount = lines.reduce((n, l) => n + l.qty, 0);
 
   const fieldSx = { '& .MuiOutlinedInput-root': { borderRadius: '12px', bgcolor: '#fff' } };
 
@@ -283,12 +297,74 @@ export function ShopCheckoutDialog({
       PaperProps={{ sx: { borderRadius: isPhone ? 0 : '18px', bgcolor: SHOP.mist } }}
     >
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2.5, py: 1.75, bgcolor: '#fff', borderBottom: '1px solid', borderColor: SHOP.line }}>
-        <Typography sx={{ fontWeight: 800, fontSize: '1.1rem', color: SHOP.ink }}>{tr('Finaliser la commande')}</Typography>
+        <Stack direction="row" alignItems="center" spacing={0.5}>
+          <IconButton onClick={onClose} disabled={submitting} aria-label={tr('Retour au panier')} sx={{ ml: -1 }}>
+            <ArrowBackIcon />
+          </IconButton>
+          <Box>
+            <Typography sx={{ fontWeight: 800, fontSize: '1.1rem', color: SHOP.ink, lineHeight: 1.2 }}>{tr('Finaliser la commande')}</Typography>
+            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ color: SHOP.muted }}>
+              <LockOutlinedIcon sx={{ fontSize: 12 }} />
+              <Typography sx={{ fontSize: '0.72rem', fontWeight: 600 }}>{tr('Votre panier est gardé si vous revenez en arrière')}</Typography>
+            </Stack>
+          </Box>
+        </Stack>
         <IconButton onClick={onClose} disabled={submitting} aria-label={tr('Fermer')}><CloseIcon /></IconButton>
       </Stack>
       <DialogContent sx={{ px: 2.5, py: 2.5 }}>
         <Stack spacing={3}>
           {submitError && <Alert severity="error" sx={{ borderRadius: '12px' }}>{submitError}</Alert>}
+
+          {lines.length > 0 && (
+            <Box sx={{ bgcolor: '#fff', borderRadius: '14px', border: '1px solid', borderColor: SHOP.line, overflow: 'hidden' }}>
+              <ButtonBase
+                onClick={() => setRecapOpen((v) => !v)}
+                aria-expanded={recapOpen}
+                sx={{ width: '100%', px: 1.75, py: 1.5, justifyContent: 'flex-start', gap: 1.25, textAlign: 'left' }}
+              >
+                <Stack direction="row" sx={{ flexShrink: 0 }}>
+                  {lines.slice(0, 3).map((l, i) => (
+                    <Avatar
+                      key={l.product.id}
+                      src={shopImageUrl(l.product.image)}
+                      variant="rounded"
+                      sx={{ width: 36, height: 36, borderRadius: '9px', ml: i ? -1.25 : 0, border: '2px solid #fff', bgcolor: SHOP.ice, color: SHOP.muted }}
+                    >
+                      <ShoppingBagOutlinedIcon sx={{ fontSize: 18 }} />
+                    </Avatar>
+                  ))}
+                </Stack>
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography sx={{ fontWeight: 800, fontSize: '0.9rem', color: SHOP.ink }}>
+                    {tr('Votre commande')} · {formatNumber(itemCount)} {itemCount > 1 ? tr('articles') : tr('article')}
+                  </Typography>
+                  <Typography sx={{ fontSize: '0.75rem', color: SHOP.muted }}>
+                    {recapOpen ? tr('Masquer le détail') : tr('Voir le détail')}
+                  </Typography>
+                </Box>
+                <Typography sx={{ fontWeight: 800, fontSize: '0.95rem', color: primary }}>{formatCurrency(grandTotal)}</Typography>
+                <ExpandMoreIcon sx={{ color: SHOP.muted, transition: `transform .25s ${SHOP_EASE}`, transform: recapOpen ? 'rotate(180deg)' : 'none' }} />
+              </ButtonBase>
+              <Collapse in={recapOpen} unmountOnExit>
+                <Stack spacing={1} sx={{ px: 1.75, pb: 1.5, pt: 0.25, borderTop: '1px dashed', borderColor: SHOP.line }}>
+                  {lines.map((l) => {
+                    const opts = formatItemOptions(cartOptions?.[l.product.id]);
+                    const unit = unitPrice(l.product, l.qty);
+                    return (
+                      <Stack key={l.product.id} direction="row" spacing={1} alignItems="center" sx={{ pt: 1 }}>
+                        <Typography sx={{ fontSize: '0.8rem', fontWeight: 800, color: SHOP.muted, minWidth: 28 }}>{formatNumber(l.qty)}×</Typography>
+                        <Box sx={{ flex: 1, minWidth: 0 }}>
+                          <Typography noWrap sx={{ fontSize: '0.84rem', fontWeight: 600, color: SHOP.ink }}>{l.product.name}</Typography>
+                          {opts && <Typography noWrap sx={{ fontSize: '0.72rem', color: SHOP.muted }}>{opts}</Typography>}
+                        </Box>
+                        <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: SHOP.ink }}>{formatCurrency(unit * l.qty)}</Typography>
+                      </Stack>
+                    );
+                  })}
+                </Stack>
+              </Collapse>
+            </Box>
+          )}
 
           <Box>
             <SectionTitle n={1}>{tr('Vos coordonnées')}</SectionTitle>

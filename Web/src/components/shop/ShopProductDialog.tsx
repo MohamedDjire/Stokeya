@@ -25,7 +25,7 @@ import { formatCurrency, formatNumber } from '../../utils/format';
 import QtyInput from '../QtyInput';
 import { useLocale } from '../../locale/useLocale';
 import {
-  GALLERY_AUTOPLAY_MS, shareShopProduct, shopImageUrl, shopTiers, unitPrice,
+  GALLERY_AUTOPLAY_MS, maxOrderQty, shareShopProduct, shopImageUrl, shopTiers, unitPrice,
 } from './utils';
 import { tierProgress } from '../../utils/pricing';
 import {
@@ -40,13 +40,15 @@ interface Props {
   shop: ShopInfo;
   product: ShopProduct | null;
   qty: number;
+  /** Quantité de ce produit déjà au panier (limite ce qu'on peut encore ajouter). */
+  inCart?: number;
   onQtyChange: (qty: number) => void;
   onAddToCart: (selections?: Record<string, string>) => void;
   onClose: () => void;
 }
 
 export default function ShopProductDialog({
-  open, shop, product, qty, onQtyChange, onAddToCart, onClose,
+  open, shop, product, qty, inCart = 0, onQtyChange, onAddToCart, onClose,
 }: Props) {
   const { tr, version } = useLocale();
   void version;
@@ -107,9 +109,10 @@ export default function ShopProductDialog({
   const meta = [product.brand, product.sku].filter(Boolean);
   const description = (product.description || '').trim();
   const longDescription = description.length > 220;
-  const maxQty = shop.show_stock && product.stock_available != null && product.stock_available > 0
-    ? product.stock_available
-    : Infinity;
+  const stockMax = maxOrderQty(product);
+  /** Ce qu'on peut encore ajouter : stock restant moins ce qui est déjà au panier. */
+  const maxQty = Math.max(0, stockMax - inCart);
+  const full = !out && maxQty <= 0;
 
   const share = async () => {
     const result = await shareShopProduct(shop, product);
@@ -533,18 +536,18 @@ export default function ShopProductDialog({
                   value={qty}
                   onChange={onQtyChange}
                   max={Number.isFinite(maxQty) ? Math.max(1, maxQty) : undefined}
-                  disabled={out}
+                  disabled={out || full}
                   ariaLabel={tr('Quantité')}
                   sx={{ fontWeight: 800, fontSize: '0.95rem' }}
                 />
-                <IconButton disabled={out || qty >= maxQty} onClick={() => step(1)} aria-label={tr('Plus')} sx={{ width: 44, height: 44 }}>
+                <IconButton disabled={out || full || qty >= maxQty} onClick={() => step(1)} aria-label={tr('Plus')} sx={{ width: 44, height: 44 }}>
                   <AddIcon sx={{ fontSize: 18 }} />
                 </IconButton>
               </Stack>
               <Button
                 variant="contained"
                 disableElevation
-                disabled={out}
+                disabled={out || full}
                 onClick={() => onAddToCart(selections)}
                 startIcon={<ShoppingBagOutlinedIcon />}
                 sx={{
@@ -564,6 +567,8 @@ export default function ShopProductDialog({
               >
                 {out
                   ? tr('Épuisé')
+                  : full
+                    ? tr('Stock maximum au panier')
                   : shop.show_prices && !isPhone
                     ? `${tr('Ajouter')} · ${formatCurrency(price * qty)}`
                     : tr('Ajouter au panier')}

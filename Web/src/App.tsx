@@ -9,6 +9,7 @@ import { getLocaleVersion } from './locale/runtime';
 import Layout from './components/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
 import AnalyticsBeacon from './components/AnalyticsBeacon';
+import AppErrorBoundary from './components/AppErrorBoundary';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
@@ -86,6 +87,7 @@ export default function App() {
   }
 
   return (
+    <AppErrorBoundary>
     <Suspense fallback={<Loader />}>
       <AnalyticsBeacon />
       <Routes>
@@ -145,5 +147,6 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>
+    </AppErrorBoundary>
   );
 }
