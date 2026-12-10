@@ -177,6 +177,7 @@ class ShopProductSerializer(serializers.Serializer):
     wholesale_tiers = serializers.ListField(child=serializers.DictField(), required=False, allow_empty=True)
     tax_rate = serializers.DecimalField(max_digits=5, decimal_places=2, required=False)
     in_stock = serializers.BooleanField()
+    max_quantity = serializers.IntegerField(allow_null=True, required=False)
     min_stock = serializers.DecimalField(max_digits=10, decimal_places=3, required=False, allow_null=True)
     stock_status = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     stock_quantity = serializers.DecimalField(max_digits=10, decimal_places=3, allow_null=True)

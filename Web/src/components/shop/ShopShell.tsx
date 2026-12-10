@@ -239,7 +239,7 @@ function Hero({
                 position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block',
                 filter: `blur(${blur}px) saturate(${blur ? 1.2 : 1.05})`,
                 transform: 'scale(1.12)',
-                animation: `${kenburns} 28s ease-in-out infinite alternate`,
+                animation: { xs: 'none', md: `${kenburns} 28s ease-in-out infinite alternate` },
                 '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
               }}
             />
@@ -258,8 +258,8 @@ function Hero({
           <Box
             sx={{
               position: 'absolute', width: 520, height: 520, borderRadius: '50%', top: -220, left: -160,
-              background: safeAlpha(primary, 0.45), filter: 'blur(90px)', mixBlendMode: 'soft-light',
-              animation: `${drift} 18s ease-in-out infinite`,
+              background: safeAlpha(primary, 0.45), filter: { xs: 'blur(60px)', md: 'blur(90px)' }, mixBlendMode: 'soft-light',
+              animation: { xs: 'none', md: `${drift} 18s ease-in-out infinite` },
               '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
             }}
           />
@@ -275,8 +275,8 @@ function Hero({
         </Box>
       ) : (
         <Box aria-hidden sx={{ position: 'absolute', inset: 0, zIndex: -1, '@media (prefers-reduced-motion: reduce)': { '& > *': { animation: 'none !important' } } }}>
-          <Box sx={{ position: 'absolute', width: 420, height: 420, borderRadius: '50%', top: -180, right: { xs: -200, md: 80 }, background: safeAlpha(primary, 0.22), filter: 'blur(70px)', animation: `${drift} 16s ease-in-out infinite` }} />
-          <Box sx={{ position: 'absolute', width: 360, height: 360, borderRadius: '50%', bottom: -200, left: -120, background: safeAlpha(secondary, 0.28), filter: 'blur(70px)', animation: `${drift} 20s ease-in-out infinite reverse` }} />
+          <Box sx={{ position: 'absolute', width: 420, height: 420, borderRadius: '50%', top: -180, right: { xs: -200, md: 80 }, background: safeAlpha(primary, 0.22), filter: 'blur(70px)', animation: { xs: 'none', md: `${drift} 16s ease-in-out infinite` } }} />
+          <Box sx={{ position: 'absolute', width: 360, height: 360, borderRadius: '50%', bottom: -200, left: -120, background: safeAlpha(secondary, 0.28), filter: 'blur(70px)', animation: { xs: 'none', md: `${drift} 20s ease-in-out infinite reverse` } }} />
           <Box
             sx={{
               position: 'absolute', inset: 0, opacity: 0.5,
@@ -603,8 +603,7 @@ export default function ShopShell({
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', position: 'relative', isolation: 'isolate', ...shopPageBackground() }}>
       {/* Fond vivant : halos aux couleurs de la boutique qui dérivent lentement */}
       <Box aria-hidden sx={{ position: 'fixed', inset: 0, zIndex: -1, overflow: 'hidden', pointerEvents: 'none' }}>
-        <Box sx={{ position: 'absolute', width: { xs: 340, md: 620 }, height: { xs: 340, md: 620 }, borderRadius: '50%', top: '18%', left: { xs: -180, md: -220 }, background: safeAlpha(primary, 0.13), filter: 'blur(90px)', animation: `${drift} 24s ease-in-out infinite` }} />
-        <Box sx={{ position: 'absolute', width: { xs: 300, md: 560 }, height: { xs: 300, md: 560 }, borderRadius: '50%', top: '55%', right: { xs: -160, md: -200 }, background: safeAlpha(secondary, 0.12), filter: 'blur(90px)', animation: `${drift} 30s ease-in-out infinite reverse` }} />
+        <Box sx={{ position: 'absolute', inset: 0, background: `radial-gradient(60vmax 60vmax at -10% 30%, ${safeAlpha(primary, 0.10)}, transparent 60%), radial-gradient(55vmax 55vmax at 110% 70%, ${safeAlpha(secondary, 0.09)}, transparent 60%)` }} />
         <Box sx={{ position: 'absolute', inset: 0, opacity: 0.5, backgroundImage: `radial-gradient(${alpha(SHOP.ink, 0.05)} 1px, transparent 1.2px)`, backgroundSize: '22px 22px' }} />
       </Box>
       <AnnouncementBar items={announcements} />

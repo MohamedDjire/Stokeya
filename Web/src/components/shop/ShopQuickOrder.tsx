@@ -9,7 +9,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import type { ShopInfo, ShopProduct } from '../../api/shop';
 import { formatCurrency } from '../../utils/format';
-import { shopImageUrl, unitPrice } from './utils';
+import { shopImageUrl, unitPrice, maxOrderQty } from './utils';
 import { shopPrimary } from './shopTheme';
 import QtyInput from '../QtyInput';
 import { useLocale } from '../../locale/useLocale';
@@ -139,8 +139,8 @@ export default function ShopQuickOrder({
                       <IconButton size="small" onClick={() => onSetCartQty(l.product.id, l.qty - 1)}>
                         <RemoveIcon fontSize="small" />
                       </IconButton>
-                      <QtyInput value={l.qty} onChange={(q) => onSetCartQty(l.product.id, q)} ariaLabel={`${tr('Quantité')} ${l.product.name}`} />
-                      <IconButton size="small" onClick={() => onSetCartQty(l.product.id, l.qty + 1)}>
+                      <QtyInput value={l.qty} onChange={(q) => onSetCartQty(l.product.id, q)} max={Number.isFinite(maxOrderQty(l.product)) ? Math.max(1, maxOrderQty(l.product)) : undefined} ariaLabel={`${tr('Quantité')} ${l.product.name}`} />
+                      <IconButton size="small" disabled={l.qty >= maxOrderQty(l.product)} onClick={() => onSetCartQty(l.product.id, l.qty + 1)}>
                         <AddIcon fontSize="small" />
                       </IconButton>
                     </Stack>

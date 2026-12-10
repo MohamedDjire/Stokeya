@@ -17,7 +17,7 @@ import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
 import type { ShopInfo, ShopProduct } from '../../api/shop';
 import { formatCurrency } from '../../utils/format';
-import { GALLERY_AUTOPLAY_MS, shopImageUrl, shopTiers, unitPrice } from './utils';
+import { GALLERY_AUTOPLAY_MS, shopImageUrl, shopTiers, unitPrice, maxOrderQty } from './utils';
 import {
   BRAND, SHOP, SHOP_EASE, brandAlpha, initials, productTint, safeAlpha, shopPrimary,
 } from './shopTheme';
@@ -37,10 +37,6 @@ const shine = keyframes`
 const ring = keyframes`
   from { box-shadow: 0 0 0 0 rgba(22,163,74,.45); }
   to { box-shadow: 0 0 0 14px rgba(22,163,74,0); }
-`;
-const floaty = keyframes`
-  0%, 100% { transform: translateY(0) rotate(-6deg); }
-  50% { transform: translateY(-6px) rotate(-2deg); }
 `;
 const gradientPan = keyframes`
   0% { background-position: 0% 50%; }
@@ -251,9 +247,8 @@ function ProductVisual({
             sx={{
               position: 'relative',
               width: '50%', aspectRatio: '1', borderRadius: '28%', display: 'grid', placeItems: 'center',
-              bgcolor: alpha('#fff', 0.78), backdropFilter: 'blur(4px)',
+              bgcolor: alpha('#fff', 0.86),
               boxShadow: `0 14px 34px ${alpha(tint.ink, 0.18)}, inset 0 0 0 1px ${alpha('#fff', 0.95)}`,
-              animation: `${floaty} 6s ease-in-out infinite`,
             }}
           >
             <Typography sx={{ fontWeight: 900, fontSize: { xs: '1.4rem', sm: '1.65rem', md: '1.8rem' }, color: tint.ink, letterSpacing: '-0.04em' }}>
@@ -351,6 +346,8 @@ const ProductCard = memo(function ProductCard({
   const tag = product.category_name || product.brand;
   const tint = productTint(tag || product.name);
   const showStepper = inCart > 0 && !hasVariants && Boolean(onSetCartQty);
+  const maxQty = maxOrderQty(product);
+  const atMax = inCart >= maxQty;
 
   const handleAdd = (event: React.MouseEvent) => {
     event.stopPropagation();
@@ -519,10 +516,11 @@ const ProductCard = memo(function ProductCard({
               <QtyInput
                 value={inCart}
                 onChange={(q) => onSetCartQty?.(product.id, q)}
+                max={Number.isFinite(maxQty) ? Math.max(1, maxQty) : undefined}
                 ariaLabel={`${tr('Quantité')} ${product.name}`}
                 sx={{ flex: 1, justifyContent: 'center', fontWeight: 900, color: primary, fontSize: '0.95rem' }}
               />
-              <IconButton size="small" onClick={(e) => step(e, 1)} aria-label={tr('Ajouter un')} sx={{ borderRadius: 0, height: '100%', width: 40, color: '#fff', bgcolor: primary, '&:hover': { bgcolor: primary, filter: 'brightness(1.1)' } }}>
+              <IconButton size="small" disabled={atMax} onClick={(e) => step(e, 1)} aria-label={atMax ? tr('Stock maximum atteint') : tr('Ajouter un')} sx={{ borderRadius: 0, height: '100%', width: 40, color: '#fff', bgcolor: primary, '&:hover': { bgcolor: primary, filter: 'brightness(1.1)' }, '&.Mui-disabled': { bgcolor: alpha(SHOP.ink, 0.12), color: alpha(SHOP.ink, 0.35) } }}>
                 <AddIcon sx={{ fontSize: 18 }} />
               </IconButton>
             </Stack>

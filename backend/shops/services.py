@@ -230,6 +230,9 @@ def get_shop_products(online_shop, search=None, category_id=None, sort=None, pro
             'min_stock': product.min_stock,
             'stock_status': status,
             'in_stock': available is None or available > 0,
+            # Quantité maximale commandable : toujours envoyée (même stock masqué) pour
+            # que le client ne puisse pas choisir plus que ce qui reste.
+            'max_quantity': max(int(available), 0) if available is not None else None,
             'stock_quantity': stock_qty if online_shop.show_stock else None,
             'available_quantity': available if online_shop.show_stock else None,
             'reserved_quantity': reserved if online_shop.show_stock else None,
@@ -538,7 +541,11 @@ def create_shop_order(online_shop, items_data, customer_data, **extra):
         level = product.stock_levels.filter(warehouse=warehouse).first()
         available = level.available if level else Decimal('0')
         if available < quantity:
-            raise ShopError(f'Stock insuffisant pour {product.name} (disponible {available}).')
+            left = max(int(available), 0)
+            raise ShopError(
+                f'Stock insuffisant pour {product.name} : il ne reste que {left} article(s).'
+                if left else f'{product.name} est en rupture de stock.'
+            )
         unit_price = Decimal(str(item.get('unit_price', _line_price(product, quantity))))
         discount = Decimal(str(item.get('discount', 0) or 0))
         tax_rate = Decimal(str(item.get('tax_rate', product.tax_rate or 0)))

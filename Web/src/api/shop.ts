@@ -69,6 +69,8 @@ export interface ShopProduct {
   description?: string;
   attributes?: Array<{ name: string; values: string[] }>;
   in_stock?: boolean;
+  /** Quantité maximale commandable (stock disponible), même si le stock est masqué. */
+  max_qty?: number | null;
   location_hint?: string;
 }
 
@@ -244,6 +246,7 @@ function normalizeProduct(p: Record<string, unknown>): ShopProduct {
           .filter((attr) => attr.name && attr.values.length > 0)
       : [],
     in_stock: Boolean(p.in_stock ?? true),
+    max_qty: p.max_quantity != null ? Number(p.max_quantity) : null,
     location_hint: String(p.location_hint || ''),
   };
 }
