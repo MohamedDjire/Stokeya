@@ -1,4 +1,7 @@
-import { api } from './client';
+import { Platform } from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
+import { api, getAccessToken } from './client';
 import { appendFile } from './upload';
 import { cacheInvalidate } from './cache';
 import { API_BASE_URL } from '../config/api';
@@ -134,3 +137,47 @@ export async function reorderProductGallery(id: number, ids: number[]): Promise<
 }
 
 export const IMPORT_TEMPLATE_URL = `${API_BASE_URL}/products/import-template/`;
+
+const TEMPLATE_NAME = 'modele_produits_stokeya.csv';
+
+/**
+ * Télécharge le modèle d'import avec la session de l'utilisateur.
+ * (Ouvrir le lien dans le navigateur échouait : la page demande d'être connecté.)
+ * Android : enregistré dans le dossier choisi (Téléchargements…) ; sinon menu de partage.
+ */
+export async function downloadImportTemplate(): Promise<'saved' | 'shared' | 'cancelled'> {
+  const token = await getAccessToken();
+  const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+
+  if (Platform.OS === 'web') {
+    const res = await fetch(IMPORT_TEMPLATE_URL, { headers });
+    if (!res.ok) throw new Error('Téléchargement du modèle impossible.');
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = TEMPLATE_NAME;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    return 'saved';
+  }
+
+  const tmp = `${FileSystem.cacheDirectory}${TEMPLATE_NAME}`;
+  const result = await FileSystem.downloadAsync(IMPORT_TEMPLATE_URL, tmp, { headers });
+  if (result.status !== 200) throw new Error('Téléchargement du modèle impossible. Vérifiez votre connexion.');
+
+  if (Platform.OS === 'android') {
+    const saf = FileSystem.StorageAccessFramework;
+    const perm = await saf.requestDirectoryPermissionsAsync();
+    if (perm.granted) {
+      const content = await FileSystem.readAsStringAsync(result.uri);
+      const target = await saf.createFileAsync(perm.directoryUri, TEMPLATE_NAME.replace(/\.csv$/, ''), 'text/csv');
+      await FileSystem.writeAsStringAsync(target, content);
+      return 'saved';
+    }
+  }
+  if (await Sharing.isAvailableAsync()) {
+    await Sharing.shareAsync(result.uri, { mimeType: 'text/csv', dialogTitle: 'Modèle d’import Stokeya', UTI: 'public.comma-separated-values-text' });
+    return 'shared';
+  }
+  return 'cancelled';
+}

@@ -77,6 +77,10 @@ export function buildOfflineSaleFromCart(params: {
   warehouseId?: number | null;
   customerId?: number | null;
   cashRegisterId?: number | null;
+  paymentMethod?: 'cash' | 'mobile_money';
+  paymentOperator?: string | null;
+  discount?: number;
+  discountReason?: string;
   cart: Array<{
     product: {
       id: number;
@@ -100,7 +104,9 @@ export function buildOfflineSaleFromCart(params: {
     warehouse_id: params.warehouseId || undefined,
     customer_id: params.customerId || undefined,
     cash_register_id: params.cashRegisterId || undefined,
-    payment_method: 'cash',
+    payment_method: params.paymentMethod || 'cash',
+    ...(params.paymentMethod === 'mobile_money' && params.paymentOperator ? { payment_operator: params.paymentOperator } : {}),
+    ...(params.discount ? { discount_amount: String(params.discount), discount_reason: params.discountReason || '' } : {}),
     items: params.cart.map((l) => ({
       product_id: l.product.id,
       quantity: String(l.quantity),
@@ -108,7 +114,7 @@ export function buildOfflineSaleFromCart(params: {
     })),
     is_offline: true,
     created_at_local: new Date().toISOString(),
-    local_total: localTotal,
+    local_total: Math.max(0, localTotal - (params.discount || 0)),
     local_label: label,
   };
 }

@@ -1127,11 +1127,19 @@ def _generate_session_reference(company):
 
 @transaction.atomic
 def create_inventory_session(company, warehouse, user, product_ids=None, notes=''):
-    levels = StockLevel.objects.filter(
-        warehouse=warehouse, product__company=company, product__is_active=True,
-    ).select_related('product')
+    """Ouvre un inventaire sur TOUS les produits actifs (ou ceux demandés).
+
+    Les produits sans ligne de stock dans l'entrepôt sont inclus avec une quantité
+    théorique de 0 : sinon un commerce dont le stock n'a jamais été saisi se
+    retrouvait avec un inventaire vide (« 0 produit »), impossible à remplir.
+    """
+    products = Product.objects.filter(company=company, is_active=True)
     if product_ids:
-        levels = levels.filter(product_id__in=product_ids)
+        products = products.filter(id__in=product_ids)
+    quantities = dict(
+        StockLevel.objects.filter(warehouse=warehouse, product__in=products)
+        .values_list('product_id', 'quantity')
+    )
 
     session = InventorySession.objects.create(
         company=company,
@@ -1141,27 +1149,13 @@ def create_inventory_session(company, warehouse, user, product_ids=None, notes='
         notes=notes,
         created_by=user,
     )
-
-    items = [
-        InventorySessionItem(session=session, product=level.product, system_quantity=level.quantity)
-        for level in levels
-    ]
-
-    if product_ids:
-        existing_ids = {level.product_id for level in levels}
-        missing_ids = set(product_ids) - existing_ids
-        if missing_ids:
-            missing_products = Product.objects.filter(
-                company=company, id__in=missing_ids, is_active=True,
-            )
-            for product in missing_products:
-                items.append(
-                    InventorySessionItem(
-                        session=session, product=product, system_quantity=Decimal('0'),
-                    )
-                )
-
-    InventorySessionItem.objects.bulk_create(items)
+    InventorySessionItem.objects.bulk_create([
+        InventorySessionItem(
+            session=session, product=product,
+            system_quantity=quantities.get(product.id, Decimal('0')),
+        )
+        for product in products.order_by('name')
+    ])
     return session
 
 
@@ -1174,7 +1168,15 @@ def count_inventory_item(session, product_id, counted_quantity):
     try:
         item = session.items.get(product_id=product_id)
     except InventorySessionItem.DoesNotExist:
-        raise StockError('Produit introuvable dans cette session.')
+        # Produit créé après l'ouverture de l'inventaire : on l'ajoute à la volée.
+        product = Product.objects.filter(company=session.company, id=product_id, is_active=True).first()
+        if not product:
+            raise StockError('Produit introuvable.')
+        level = StockLevel.objects.filter(warehouse=session.warehouse, product=product).first()
+        item = InventorySessionItem.objects.create(
+            session=session, product=product,
+            system_quantity=level.quantity if level else Decimal('0'),
+        )
 
     item.counted_quantity = Decimal(str(counted_quantity))
     item.save(update_fields=['counted_quantity'])

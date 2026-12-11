@@ -15,6 +15,8 @@ export function useBottomInset(min = 0): number {
   const window = Dimensions.get('window').height;
   const status = StatusBar.currentHeight || 0;
   const navGuess = Math.max(0, Math.round(screen - window - status));
-  const guess = insets.bottom > 0 ? insets.bottom : navGuess > 0 && navGuess < 80 ? navGuess : 16;
+  // Aucune info fiable (souvent en plein écran « edge-to-edge ») : on réserve la hauteur
+  // d'une barre à 3 boutons Android (48 dp) plutôt que de risquer des boutons masqués.
+  const guess = insets.bottom > 0 ? insets.bottom : navGuess > 0 && navGuess < 80 ? navGuess : 48;
   return Math.max(guess, min);
 }

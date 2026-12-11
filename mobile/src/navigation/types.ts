@@ -23,6 +23,7 @@ export type AppStackParamList = {
   Purchases: undefined;
   Expenses: undefined;
   Reports: undefined;
+  SalesHistory: undefined;
   Subscription: undefined;
   Profile: undefined;
   Users: undefined;

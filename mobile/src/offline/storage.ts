@@ -11,8 +11,10 @@ export type OfflineSalePayload = {
   customer_id?: number;
   cash_register_id?: number;
   payment_method: 'cash' | 'mobile_money' | 'card' | 'credit';
-  items: Array<{ product_id: number; quantity: string; unit_price?: string }>;
+  payment_operator?: string;
   discount_amount?: string;
+  discount_reason?: string;
+  items: Array<{ product_id: number; quantity: string; unit_price?: string }>;
   notes?: string;
   is_offline: true;
   created_at_local: string;

@@ -162,7 +162,7 @@ export default function Page({
     <>
       {body}
       {footer ? (
-        <View style={[styles.footer, { paddingBottom: spacing.md + bottomInset }]}>
+        <View style={[styles.footer, { paddingBottom: spacing.lg + bottomInset }]}>
           <View style={[styles.inner, styles.footerRow]}>{footer}</View>
         </View>
       ) : null}

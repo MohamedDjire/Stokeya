@@ -21,7 +21,10 @@ class SaleCreateSerializer(serializers.Serializer):
         choices=['cash', 'mobile_money', 'card', 'credit'],
         default='cash',
     )
-    discount_amount = serializers.DecimalField(max_digits=12, decimal_places=2, default=0)
+    # Mobile Money encaissé au comptoir : opérateur choisi par le caissier (vente payée).
+    payment_operator = serializers.CharField(required=False, allow_blank=True, default='', max_length=30)
+    discount_amount = serializers.DecimalField(max_digits=12, decimal_places=2, default=0, min_value=0)
+    discount_reason = serializers.CharField(required=False, allow_blank=True, default='', max_length=120)
     notes = serializers.CharField(required=False, allow_blank=True, default='')
     is_offline = serializers.BooleanField(required=False, default=False)
     client_reference = serializers.CharField(
@@ -117,7 +120,7 @@ class SaleItemSerializer(serializers.ModelSerializer):
 class PaymentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Payment
-        fields = ['id', 'method', 'amount', 'reference', 'status', 'created_at']
+        fields = ['id', 'method', 'operator', 'amount', 'reference', 'status', 'created_at']
 
 
 class SaleSerializer(serializers.ModelSerializer):
@@ -126,6 +129,9 @@ class SaleSerializer(serializers.ModelSerializer):
     branch_name = serializers.CharField(source='branch.name', read_only=True)
     seller_name = serializers.SerializerMethodField()
     customer_name = serializers.SerializerMethodField()
+    channel = serializers.SerializerMethodField()
+    payment_method = serializers.SerializerMethodField()
+    payment_operator = serializers.SerializerMethodField()
 
     class Meta:
         model = Sale
@@ -134,7 +140,24 @@ class SaleSerializer(serializers.ModelSerializer):
             'seller', 'seller_name', 'status', 'payment_status', 'subtotal', 'tax_amount',
             'discount_amount', 'total', 'notes', 'is_offline', 'client_reference',
             'synced_at', 'items', 'payments', 'created_at',
+            'channel', 'payment_method', 'payment_operator',
         ]
+
+    def get_channel(self, obj):
+        """'shop' : vente issue d'une commande de la boutique en ligne ; 'pos' : caisse."""
+        return 'shop' if (obj.notes or '').startswith('Commande boutique') else 'pos'
+
+    def _first_payment(self, obj):
+        payments = list(obj.payments.all())
+        return payments[0] if payments else None
+
+    def get_payment_method(self, obj):
+        p = self._first_payment(obj)
+        return p.method if p else ''
+
+    def get_payment_operator(self, obj):
+        p = self._first_payment(obj)
+        return p.operator if p else ''
 
     def get_seller_name(self, obj):
         return obj.seller.get_full_name() if obj.seller else ''

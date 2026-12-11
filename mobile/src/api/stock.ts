@@ -327,16 +327,37 @@ export interface InventorySession {
   items?: InventorySessionItem[];
 }
 
+/** Le serveur renvoie product / product_sku / system_quantity : on les ramène au format de l'app. */
+function normalizeSession(raw: any): InventorySession {
+  const items = Array.isArray(raw?.items)
+    ? raw.items.map((it: any): InventorySessionItem => ({
+      id: it.id,
+      product_id: Number(it.product_id ?? it.product),
+      product_name: it.product_name ?? '',
+      sku: it.sku ?? it.product_sku ?? '',
+      expected_quantity: String(it.expected_quantity ?? it.system_quantity ?? '0'),
+      counted_quantity: it.counted_quantity == null ? null : String(it.counted_quantity),
+    }))
+    : undefined;
+  return {
+    ...raw,
+    created_by: raw?.created_by ?? raw?.created_by_name ?? '',
+    items_count: raw?.items_count ?? items?.length ?? 0,
+    counted_count: raw?.counted_count ?? 0,
+    items,
+  };
+}
+
 export async function fetchInventorySessions(warehouseId?: number): Promise<InventorySession[]> {
   const { data } = await api.get('/inventory-sessions/', {
     params: warehouseId ? { warehouse: warehouseId } : undefined,
   });
-  return data.results ?? data;
+  return ((data.results ?? data) as any[]).map(normalizeSession);
 }
 
 export async function fetchInventorySession(id: number): Promise<InventorySession> {
   const { data } = await api.get(`/inventory-sessions/${id}/`);
-  return data;
+  return normalizeSession(data);
 }
 
 export async function createInventorySession(payload: {
@@ -344,7 +365,7 @@ export async function createInventorySession(payload: {
   notes?: string;
 }): Promise<InventorySession> {
   const { data } = await api.post('/inventory-sessions/', payload);
-  return data;
+  return normalizeSession(data);
 }
 
 export async function patchInventoryCount(
@@ -359,10 +380,10 @@ export async function patchInventoryCount(
     });
     last = data;
   }
-  return last ?? (await fetchInventorySession(id));
+  return last ? normalizeSession(last) : fetchInventorySession(id);
 }
 
 export async function validateInventorySession(id: number): Promise<InventorySession> {
   const { data } = await api.post(`/inventory-sessions/${id}/validate/`);
-  return data;
+  return normalizeSession(data);
 }

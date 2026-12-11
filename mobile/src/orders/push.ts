@@ -17,11 +17,12 @@ type NotificationsModule = typeof import('expo-notifications');
 const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 const supported = Platform.OS !== 'web' && !(isExpoGo && Platform.OS === 'android');
 const TOKEN_KEY = 'stokeya.pushToken';
-/** Canal Android des commandes : son « commande », priorité maximale (doit correspondre au serveur). */
-export const ORDERS_CHANNEL = 'commandes';
-const ORDERS_SOUND = 'commande.wav';
-/** Ancien canal (son par défaut) remplacé par « commandes » : un canal Android ne peut pas changer de son. */
-const LEGACY_CHANNEL = 'orders';
+/** Canal Android des commandes : sonnerie de notification du téléphone, priorité maximale
+ *  (doit correspondre au serveur). */
+export const ORDERS_CHANNEL = 'commandes_tel';
+const ORDERS_SOUND = 'default';
+/** Anciens canaux : un canal Android ne peut pas changer de son, on les remplace. */
+const LEGACY_CHANNELS = ['orders', 'commandes'];
 
 let mod: NotificationsModule | null = null;
 function N(): NotificationsModule | null {
@@ -78,7 +79,7 @@ export function setupNotifications(): () => void {
   if (Platform.OS === 'android') {
     void Notifications.setNotificationChannelAsync(ORDERS_CHANNEL, {
       name: 'Commandes en ligne',
-      description: 'Alerte sonore à chaque nouvelle commande de votre boutique.',
+      description: 'Alerte à chaque nouvelle commande, avec la sonnerie de notification du téléphone.',
       importance: Notifications.AndroidImportance.MAX,
       vibrationPattern: [0, 300, 200, 300],
       enableVibrate: true,
@@ -87,7 +88,7 @@ export function setupNotifications(): () => void {
       showBadge: true,
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
     }).catch(() => undefined);
-    void Notifications.deleteNotificationChannelAsync(LEGACY_CHANNEL).catch(() => undefined);
+    LEGACY_CHANNELS.forEach((id) => { void Notifications.deleteNotificationChannelAsync(id).catch(() => undefined); });
   }
 
   const sub = Notifications.addNotificationResponseReceivedListener((response) => {
