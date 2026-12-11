@@ -106,6 +106,8 @@ class Payment(TimeStampedModel):
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     reference = models.CharField(max_length=100, blank=True)
     status = models.CharField(max_length=20, default='completed')
+    # Opérateur Mobile Money encaissé au comptoir (wave, orange_money, mtn_money…).
+    operator = models.CharField(max_length=30, blank=True, default='')
 
     def __str__(self):
         return f'{self.method} — {self.amount}'

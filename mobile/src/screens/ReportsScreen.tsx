@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { AppStackParamList } from '../navigation/types';
 import { BarChart, LineChart, PieChart } from 'react-native-chart-kit';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
@@ -51,6 +53,7 @@ function thinLabels(labels: string[], keep = 6) {
 type Period = 'week' | 'month' | 'year';
 
 export default function ReportsScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
   const { contentWidth } = useResponsive();
   const chartWidth = contentWidth - spacing.md * 4;
   const [period, setPeriod] = useState<Period>('month');
@@ -148,6 +151,15 @@ export default function ReportsScreen() {
           ) : null}
         </View>
       ) : null}
+
+      <ListItem
+        icon="receipt-text-outline"
+        iconColor="#EF6C00"
+        title="Historique des ventes"
+        subtitle="Toutes les ventes : caisse et boutique en ligne"
+        onPress={() => navigation.navigate('SalesHistory')}
+        style={styles.historyLink}
+      />
 
       {failed && !data ? <Notice tone="warning" message="Statistiques indisponibles. Vérifiez votre connexion puis tirez pour réessayer." /> : null}
 
@@ -309,6 +321,7 @@ function buildReportHtml(d: Analytics, ctx: { branchName?: string; sellerName?: 
 }
 
 const styles = StyleSheet.create({
+  historyLink: { marginBottom: spacing.md, borderRadius: radius.md, backgroundColor: colors.surface },
   filters: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   kpis: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   kpi: { flexBasis: '46%', flexGrow: 1, minWidth: 140 },

@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { Linking, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Page, { PageHeader } from '../components/ui/Page';
 import { Button, Card, ListItem, Notice, SectionHeader, StatTile } from '../components/ui/kit';
-import { IMPORT_TEMPLATE_URL, importProducts, type ImportResult, type PickedFile } from '../api/products';
+import { downloadImportTemplate, importProducts, type ImportResult, type PickedFile } from '../api/products';
 import { getApiErrorMessage } from '../api/errors';
 import { cacheInvalidate } from '../api/cache';
 import type { AppStackParamList } from '../navigation/types';
@@ -26,6 +26,21 @@ export default function ProductImportScreen({ navigation }: Props) {
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [templateState, setTemplateState] = useState<'idle' | 'loading' | 'saved'>('idle');
+
+  const getTemplate = async () => {
+    setError(null);
+    setTemplateState('loading');
+    try {
+      const res = await downloadImportTemplate();
+      setTemplateState(res === 'cancelled' ? 'idle' : 'saved');
+      if (res !== 'cancelled') hapticSuccess();
+    } catch (err) {
+      setTemplateState('idle');
+      setError(getApiErrorMessage(err));
+    }
+  };
 
   const pick = async () => {
     const res = await DocumentPicker.getDocumentAsync({
@@ -80,7 +95,7 @@ export default function ProductImportScreen({ navigation }: Props) {
                 <MaterialCommunityIcons name={s.icon} size={22} color={colors.primary} />
               </View>
             ))}
-            <Button label="Télécharger le modèle" icon="file-download-outline" variant="secondary" onPress={() => void Linking.openURL(IMPORT_TEMPLATE_URL)} style={{ marginTop: spacing.md }} />
+            <Button label={templateState === 'saved' ? 'Modèle enregistré ✓' : 'Télécharger le modèle'} icon="file-download-outline" variant="secondary" loading={templateState === 'loading'} onPress={() => void getTemplate()} style={{ marginTop: spacing.md }} />
           </Card>
 
           <SectionHeader title="Votre fichier" />

@@ -39,9 +39,10 @@ def _send(messages, tokens):
             PushDevice.objects.filter(token__in=dead).update(is_active=False)
 
 
-# Canal Android des commandes (son « commande ») et son iOS : doivent correspondre à l'app mobile.
-ORDERS_CHANNEL = 'commandes'
-ORDERS_SOUND = 'commande.wav'
+# Canal Android des commandes et son : sonnerie de notification du téléphone.
+# Doivent correspondre à l'app mobile (mobile/src/orders/push.ts).
+ORDERS_CHANNEL = 'commandes_tel'
+ORDERS_SOUND = 'default'
 
 
 def send_push_to_users(users, *, title, body, data=None, channel=ORDERS_CHANNEL, badge=None, sound=ORDERS_SOUND):

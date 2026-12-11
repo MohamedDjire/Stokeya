@@ -80,6 +80,18 @@ class SaleViewSet(CompanyQuerysetMixin, viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
+        params = self.request.query_params
+        if params.get('date_from'):
+            qs = qs.filter(created_at__date__gte=params['date_from'])
+        if params.get('date_to'):
+            qs = qs.filter(created_at__date__lte=params['date_to'])
+        channel = params.get('channel')
+        if channel == 'shop':
+            qs = qs.filter(notes__startswith='Commande boutique')
+        elif channel == 'pos':
+            qs = qs.exclude(notes__startswith='Commande boutique')
+        if not params.get('ordering'):
+            qs = qs.order_by('-created_at')
         from accounts.utils import get_user_scope, user_has_flag
         user = self.request.user
         scope = get_user_scope(user)
@@ -113,6 +125,8 @@ class SaleViewSet(CompanyQuerysetMixin, viewsets.ReadOnlyModelViewSet):
                 cash_register=data.get('cash_register'),
                 payment_method=data['payment_method'],
                 discount_amount=data.get('discount_amount', 0),
+                discount_reason=data.get('discount_reason', ''),
+                payment_operator=data.get('payment_operator', ''),
                 notes=data.get('notes', ''),
                 warehouse=data.get('warehouse'),
                 is_offline=data.get('is_offline', False),
@@ -158,6 +172,8 @@ class SaleViewSet(CompanyQuerysetMixin, viewsets.ReadOnlyModelViewSet):
                     cash_register=data.get('cash_register'),
                     payment_method=data['payment_method'],
                     discount_amount=data.get('discount_amount', 0),
+                    discount_reason=data.get('discount_reason', ''),
+                    payment_operator=data.get('payment_operator', ''),
                     notes=data.get('notes', ''),
                     warehouse=data.get('warehouse'),
                     is_offline=True,

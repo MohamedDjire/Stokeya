@@ -42,6 +42,7 @@ export default function MoreScreen() {
       items: [
         { title: 'Commandes en ligne', subtitle: 'Commandes reçues sur votre boutique', icon: 'cart-check', color: '#00838F', route: 'ShopOrders', show: can('sales') && (shopEnabled || pendingCount > 0), badge: pendingCount ? `${pendingCount} nouvelle${pendingCount > 1 ? 's' : ''}` : undefined },
         { title: 'Clients', subtitle: 'Fiches, fidélité et crédits', icon: 'account-group-outline', color: '#5E35B1', route: 'Customers' },
+        { title: 'Historique des ventes', subtitle: 'Caisse et boutique en ligne, remises, paiements', icon: 'receipt-text-outline', color: '#EF6C00', route: 'SalesHistory', show: can('sales') },
         { title: 'Rapports', subtitle: 'Ventes, marges et finances', icon: 'chart-box-outline', color: '#0277BD', route: 'Reports' },
       ],
     },

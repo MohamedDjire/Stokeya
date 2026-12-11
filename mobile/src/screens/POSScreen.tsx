@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
+import { FlatList, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import OperatorLogo from '../components/brand/OperatorLogo';
-import { OPERATORS, countryInfo } from '../payments/operators';
+import { OPERATORS, mobileMoneyFor, type OperatorCode } from '../payments/operators';
 import { useCompanyCountry } from '../utils/companyCountry';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Print from 'expo-print';
@@ -23,7 +22,6 @@ import { getApiErrorMessage } from '../api/errors';
 import { cacheCatalog, cachePosContext, enqueueOfflineSale, loadCachedCatalog, loadPosContext } from '../offline/storage';
 import { buildOfflineSaleFromCart, isOnline } from '../offline/sync';
 import { API_BASE_URL } from '../config/api';
-import { webPaymentUrl } from '../config/web';
 import { colors, radius, shadow, spacing, type } from '../theme/colors';
 import { assertWritable } from '../subscription/lock';
 import { tierProgress, unitPriceForQty, wholesaleTiers } from '../utils/pricing';
@@ -74,6 +72,13 @@ export default function POSScreen() {
   const [payMethod, setPayMethod] = useState<PayMethod>('cash');
   const companyCountry = useCompanyCountry();
   const [received, setReceived] = useState('');
+  /** Opérateur Mobile Money choisi au comptoir (Wave, Orange, MTN…) : simple mode d'encaissement. */
+  const [operator, setOperator] = useState<OperatorCode | null>(null);
+  /** Remise manuelle du caissier (montant ou %), enregistrée dans l'historique de la vente. */
+  const [discountOpen, setDiscountOpen] = useState(false);
+  const [discountMode, setDiscountMode] = useState<'amount' | 'percent'>('amount');
+  const [discountText, setDiscountText] = useState('');
+  const [discountReason, setDiscountReason] = useState('');
   const [openingBalance, setOpeningBalance] = useState('');
   const [registerBusy, setRegisterBusy] = useState(false);
 
@@ -144,6 +149,13 @@ export default function POSScreen() {
   const itemCount = cart.reduce((s, l) => s + l.quantity, 0);
   const qtyInCart = (id: number) => cart.find((l) => l.product.id === id)?.quantity || 0;
   const customer = customers.find((c) => c.id === customerId);
+  const discountValue = Number(discountText || 0);
+  const discount = Math.min(
+    total,
+    Math.max(0, Math.round(discountMode === 'percent' ? (total * Math.min(discountValue, 100)) / 100 : discountValue)),
+  );
+  const toPay = Math.max(0, total - discount);
+  const mmOperators = mobileMoneyFor(companyCountry);
   const register = registers.find((r) => r.id === registerId);
   const registerOpen = Boolean(register?.is_open);
 
@@ -198,6 +210,10 @@ export default function POSScreen() {
     setCart([]);
     setCustomerId(null);
     setReceived('');
+    setOperator(null);
+    setDiscountOpen(false);
+    setDiscountText('');
+    setDiscountReason('');
     setPayOpen(false);
     setCartOpen(false);
   };
@@ -213,7 +229,10 @@ export default function POSScreen() {
 
   const saveOffline = async () => {
     if (!branchId) return;
-    const sale = buildOfflineSaleFromCart({ branchId, warehouseId, customerId, cashRegisterId: registerId, cart });
+    const sale = buildOfflineSaleFromCart({
+      branchId, warehouseId, customerId, cashRegisterId: registerId, cart,
+      paymentMethod: payMethod, paymentOperator: operator, discount, discountReason: discountReason.trim(),
+    });
     await enqueueOfflineSale(sale);
     hapticSuccess();
     resetSale();
@@ -223,13 +242,16 @@ export default function POSScreen() {
   const checkout = async () => {
     if (!assertWritable()) return;
     if (!branchId || !cart.length) return;
+    if (payMethod === 'mobile_money' && !operator) {
+      hapticError();
+      Alert.alert('Mobile Money', 'Choisissez l’opérateur utilisé par le client (Wave, Orange Money, MTN…).');
+      return;
+    }
     setProcessing(true);
     try {
+      // Le Mobile Money est encaissé directement par le client sur son téléphone :
+      // la caisse ne fait qu'enregistrer le mode de paiement, même hors connexion.
       if (!(await isOnline())) {
-        if (payMethod !== 'cash') {
-          Alert.alert('Hors ligne', 'Le Mobile Money nécessite une connexion. Encaissez en espèces.');
-          return;
-        }
         await saveOffline();
         return;
       }
@@ -239,6 +261,9 @@ export default function POSScreen() {
         customer_id: customerId || undefined,
         cash_register_id: registerId || undefined,
         payment_method: payMethod,
+        payment_operator: payMethod === 'mobile_money' && operator ? operator : undefined,
+        discount_amount: discount ? String(discount) : undefined,
+        discount_reason: discount ? discountReason.trim() || undefined : undefined,
         items: cart.map((l) => ({
           product_id: l.product.id,
           quantity: String(l.quantity),
@@ -246,33 +271,21 @@ export default function POSScreen() {
         })),
       });
       hapticSuccess();
-      const change = Number(received || 0) - Number(sale.total || total);
+      const change = Number(received || 0) - Number(sale.total || toPay);
+      const paidWith = payMethod === 'mobile_money' && operator ? OPERATORS[operator].label : 'Espèces';
+      const discountLine = discount ? `\nRemise : ${formatMoney(discount)}${discountReason.trim() ? ` (${discountReason.trim()})` : ''}` : '';
       resetSale();
-      if (payMethod === 'mobile_money') {
-        const url = webPaymentUrl(`/payment/sale/${sale.id}`);
-        Alert.alert('Paiement Mobile Money', `Vente ${sale.reference} créée. Ouvrez le paiement mobile money ou carte pour le client.`, [
-          { text: 'Plus tard', style: 'cancel' },
-          {
-            text: 'Ouvrir le paiement',
-            onPress: () => {
-              if (Platform.OS === 'web') void Linking.openURL(url);
-              else void WebBrowser.openBrowserAsync(url, { toolbarColor: colors.secondary, controlsColor: '#fff', showTitle: true }).catch(() => Linking.openURL(url));
-            },
-          },
-        ]);
-      } else {
-        Alert.alert(
-          'Vente encaissée ✅',
-          `${sale.reference} · ${formatMoney(sale.total)}${change > 0 ? `\nMonnaie à rendre : ${formatMoney(change)}` : ''}`,
-          [
-            { text: 'Terminer', style: 'cancel' },
-            { text: 'Imprimer le ticket', onPress: () => void printReceipt(sale.id) },
-          ],
-        );
-      }
+      Alert.alert(
+        'Vente encaissée ✅',
+        `${sale.reference} · ${formatMoney(sale.total)} · ${paidWith}${discountLine}${payMethod === 'cash' && change > 0 ? `\nMonnaie à rendre : ${formatMoney(change)}` : ''}`,
+        [
+          { text: 'Terminer', style: 'cancel' },
+          { text: 'Imprimer le ticket', onPress: () => void printReceipt(sale.id) },
+        ],
+      );
     } catch (err) {
       const noResponse = !(err as { response?: unknown }).response;
-      if (payMethod === 'cash' && noResponse) {
+      if (noResponse) {
         await saveOffline();
         return;
       }
@@ -444,12 +457,12 @@ export default function POSScreen() {
         icon="cash-check"
         size="lg"
         disabled={!cart.length}
-        onPress={() => { setPayMethod('cash'); setReceived(''); setPayOpen(true); }}
+        onPress={() => { setPayMethod('cash'); setOperator(null); setReceived(''); setPayOpen(true); }}
       />
     </View>
   );
 
-  const change = Number(received || 0) - total;
+  const change = Number(received || 0) - toPay;
 
   return (
     <Page
@@ -558,16 +571,18 @@ export default function POSScreen() {
       <Sheet
         visible={payOpen}
         title="Encaissement"
-        subtitle={`${formatMoney(total)} · ${customer ? customer.name : 'client de passage'}`}
+        subtitle={`${formatMoney(toPay)} · ${customer ? customer.name : 'client de passage'}`}
         onClose={() => setPayOpen(false)}
         footer={(
           <Button
-            label={payMethod === 'cash' ? 'Valider la vente' : 'Créer et payer'}
+            label={payMethod === 'mobile_money' && operator
+              ? `Encaissé par ${OPERATORS[operator].label}`
+              : `Valider la vente · ${formatMoney(toPay)}`}
             icon="check-circle-outline"
             size="lg"
             onPress={() => void checkout()}
             loading={processing}
-            disabled={payMethod === 'cash' && received !== '' && change < 0}
+            disabled={(payMethod === 'cash' && received !== '' && change < 0) || (payMethod === 'mobile_money' && !operator)}
             style={{ flex: 1 }}
           />
         )}
@@ -583,8 +598,63 @@ export default function POSScreen() {
         />
         <View style={styles.payTotal}>
           <Text style={styles.payTotalLabel}>À payer</Text>
-          <Text style={styles.payTotalValue}>{formatMoney(total)}</Text>
+          <View style={{ alignItems: 'flex-end' }}>
+            {discount ? <Text style={styles.payTotalOld}>{formatMoney(total)}</Text> : null}
+            <Text style={styles.payTotalValue}>{formatMoney(toPay)}</Text>
+          </View>
         </View>
+
+        {/* Remise manuelle : client fidèle, connaissance, geste commercial… */}
+        {!discountOpen && !discount ? (
+          <Pressable onPress={() => setDiscountOpen(true)} accessibilityRole="button" style={styles.discountLink}>
+            <MaterialCommunityIcons name="tag-outline" size={18} color={colors.primaryDark} />
+            <Text style={styles.discountLinkText}>Ajouter une remise</Text>
+          </Pressable>
+        ) : (
+          <View style={styles.discountBox}>
+            <View style={styles.discountHead}>
+              <MaterialCommunityIcons name="tag-outline" size={18} color={colors.primaryDark} />
+              <Text style={styles.discountTitle}>Remise</Text>
+              {discount ? <Badge label={`− ${formatMoney(discount)}`} tone="success" /> : null}
+              <Pressable
+                onPress={() => { setDiscountText(''); setDiscountReason(''); setDiscountOpen(false); }}
+                accessibilityRole="button"
+                accessibilityLabel="Retirer la remise"
+                hitSlop={10}
+                style={{ marginLeft: 'auto' }}
+              >
+                <MaterialCommunityIcons name="close" size={20} color={colors.textMuted} />
+              </Pressable>
+            </View>
+            <Segmented
+              value={discountMode}
+              onChange={(m) => { setDiscountMode(m); setDiscountText(''); }}
+              options={[
+                { value: 'amount', label: 'Montant (F)' },
+                { value: 'percent', label: 'Pourcentage (%)' },
+              ]}
+              style={{ marginBottom: spacing.sm }}
+            />
+            <Field
+              label={discountMode === 'percent' ? 'Remise en %' : 'Montant de la remise'}
+              keyboardType="number-pad"
+              value={discountText}
+              onChangeText={(v) => setDiscountText(v.replace(/[^0-9]/g, '').slice(0, discountMode === 'percent' ? 3 : 9))}
+              suffix={discountMode === 'percent' ? '%' : 'F'}
+            />
+            {discountMode === 'percent' ? (
+              <ChipRow style={{ marginBottom: spacing.sm }}>
+                {[5, 10, 15, 20].map((p) => <Chip key={p} label={`${p} %`} selected={discountValue === p} onPress={() => setDiscountText(String(p))} />)}
+              </ChipRow>
+            ) : null}
+            <ChipRow style={{ marginBottom: spacing.sm }}>
+              {['Client fidèle', 'Connaissance', 'Geste commercial', 'Produit abîmé'].map((r) => (
+                <Chip key={r} label={r} selected={discountReason === r} onPress={() => setDiscountReason(discountReason === r ? '' : r)} />
+              ))}
+            </ChipRow>
+            <Field label="Motif (facultatif)" value={discountReason} onChangeText={setDiscountReason} placeholder={customer ? `Ex. ${customer.name}, client fidèle` : 'Ex. client fidèle'} />
+          </View>
+        )}
         {payMethod === 'cash' ? (
           <>
             <Field label="Montant reçu" keyboardType="number-pad" value={received} onChangeText={(v) => setReceived(v.replace(/[^0-9]/g, ''))} suffix="F" />
@@ -600,13 +670,27 @@ export default function POSScreen() {
             ) : null}
           </>
         ) : (
-          <View style={styles.mmBox}>
-            <View style={styles.mmLogos}>
-              {[...countryInfo(companyCountry).operators, 'card' as const].map((c) => (
-                <OperatorLogo key={c} code={c} size={36} />
-              ))}
+          <View>
+            <Text style={styles.mmText}>Le client a payé sur son téléphone : choisissez l’opérateur pour l’enregistrer.</Text>
+            <View style={styles.opGrid}>
+              {mmOperators.map((code) => {
+                const on = operator === code;
+                return (
+                  <Pressable
+                    key={code}
+                    onPress={() => { tap(); setOperator(code); }}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: on }}
+                    accessibilityLabel={OPERATORS[code].label}
+                    style={[styles.opCard, on && styles.opCardOn]}
+                  >
+                    <OperatorLogo code={code} size={34} />
+                    <Text style={[styles.opLabel, on && styles.opLabelOn]} numberOfLines={1}>{OPERATORS[code].label}</Text>
+                    {on ? <MaterialCommunityIcons name="check-circle" size={18} color={colors.primary} style={styles.opCheck} /> : null}
+                  </Pressable>
+                );
+              })}
             </View>
-            <Text style={styles.mmText}>La vente est créée, puis la page de paiement sécurisée s’ouvre : le client paie avec {countryInfo(companyCountry).operators.map((o) => OPERATORS[o].label).join(', ')} ou par carte.</Text>
           </View>
         )}
       </Sheet>
@@ -688,6 +772,22 @@ const styles = StyleSheet.create({
   // Largeur fixe : sur le web (PWA Windows) un TextInput prend sinon ~170 px et écrase le nom du produit.
   stepInput: { width: 48, textAlign: 'center', fontSize: 15, fontWeight: '800', color: colors.text, paddingVertical: 4 },
   summary: { gap: spacing.sm + 2, paddingTop: spacing.sm },
+  payTotalOld: { fontSize: 13, color: colors.textMuted, textDecorationLine: 'line-through', fontWeight: '600' },
+  discountLink: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingVertical: spacing.sm, marginBottom: spacing.sm },
+  discountLinkText: { fontSize: 14, fontWeight: '800', color: colors.primaryDark },
+  discountBox: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.md, backgroundColor: colors.surface },
+  discountHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  discountTitle: { fontSize: 15, fontWeight: '800', color: colors.text },
+  opGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
+  opCard: {
+    width: '48%', flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+    paddingVertical: spacing.sm + 2, paddingHorizontal: spacing.sm + 2, borderRadius: radius.md,
+    borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.surface,
+  },
+  opCardOn: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  opLabel: { flex: 1, fontSize: 13, fontWeight: '700', color: colors.text },
+  opLabelOn: { color: colors.primaryDark },
+  opCheck: { position: 'absolute', top: 4, right: 4 },
   customerRow: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm + 2, minHeight: 52, paddingHorizontal: spacing.sm + 4,
     borderRadius: radius.md, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border,

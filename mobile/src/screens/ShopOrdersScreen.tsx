@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -45,6 +45,7 @@ export default function ShopOrdersScreen() {
   const [savingId, setSavingId] = useState<number | null>(null);
   const [accessible, setAccessible] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
 
   const load = useCallback(async (status?: string) => {
     try {
@@ -83,15 +84,25 @@ export default function ShopOrdersScreen() {
     navigation.navigate('ShopOrderDetail', { orderId: order.id });
   };
 
-  const advance = async (order: ShopOrder, status: string) => {
+  /** Seule la validation se fait depuis la liste (rassurer vite le client) ;
+   *  la suite (préparation, livraison…) se fait dans le détail de la commande. */
+  const validate = async (order: ShopOrder) => {
     setSavingId(order.id);
+    setError(null);
     try {
-      const updated = await updateShopOrderStatus(order.id, status);
+      const updated = await updateShopOrderStatus(order.id, 'validated');
       hapticSuccess();
-      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, ...updated, customer_name: o.customer_name, customer_phone: o.customer_phone } : o)));
+      setOrders((prev) => prev.map((o) => (o.id === order.id
+        ? { ...o, status: updated.status || 'validated', payment_status: updated.payment_status ?? o.payment_status }
+        : o)));
+      setFlash(`Commande ${order.reference} validée — le client voit qu’elle a bien été reçue.`);
+      setTimeout(() => setFlash(null), 4000);
       void refreshPending();
+      void load(filter || undefined);
     } catch (err) {
-      setError(getApiErrorMessage(err));
+      const msg = getApiErrorMessage(err);
+      setError(msg);
+      Alert.alert('Validation impossible', msg);
     } finally {
       setSavingId(null);
     }
@@ -126,6 +137,7 @@ export default function ShopOrdersScreen() {
         </View>
       ) : null}
       {error ? <View style={styles.pad}><Notice tone="error" message={error} /></View> : null}
+      {flash ? <View style={styles.pad}><Notice tone="success" message={flash} /></View> : null}
       {loading && !orders.length ? <LoadingView label="Chargement des commandes…" /> : (
         <FlatList
           data={sorted}
@@ -136,8 +148,7 @@ export default function ShopOrdersScreen() {
           ListEmptyComponent={<EmptyState icon="cart-outline" title={search ? 'Aucun résultat' : 'Aucune commande'} message={search ? 'Essayez un autre nom ou numéro.' : 'Partagez le lien de votre boutique pour recevoir vos premières commandes.'} />}
           renderItem={({ item, index }) => {
             const untreated = isUntreated(item.status);
-            const next = (SHOP_ORDER_NEXT[item.status] || []).find((s) => s !== 'cancelled');
-            const action = next ? SHOP_ORDER_ACTION[next] : null;
+            const canValidate = untreated && (SHOP_ORDER_NEXT[item.status] || []).includes('validated');
             return (
               <FadeIn index={index}>
                 <Card
@@ -163,18 +174,21 @@ export default function ShopOrdersScreen() {
                     <Meta icon="package-variant-closed" text={`${item.items_count} art.`} />
                     {item.payment_method && item.payment_method !== 'cod' ? <Meta icon="cellphone" text={PAYMENT_METHOD_LABELS[item.payment_method] || item.payment_method} /> : null}
                   </View>
-                  {action && next && accessible ? (
+                  {accessible ? (
                     <View style={styles.actions}>
-                      <Button size="sm" variant="ghost" label="Détail" icon="eye-outline" accessibilityHint="Ouvre le détail de la commande" onPress={() => open(item)} />
-                      <Button
-                        size="sm"
-                        variant={untreated ? 'primary' : 'secondary'}
-                        label={action.label}
-                        icon={action.icon as IconName}
-                        onPress={() => void advance(item, next)}
-                        loading={savingId === item.id}
-                        style={{ flex: 1 }}
-                      />
+                      <Button size="sm" variant={canValidate ? 'ghost' : 'secondary'} label={canValidate ? 'Détail' : 'Ouvrir la commande'} icon="eye-outline" accessibilityHint="Ouvre le détail de la commande" onPress={() => open(item)} style={canValidate ? undefined : { flex: 1 }} />
+                      {canValidate ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          label={SHOP_ORDER_ACTION.validated.label}
+                          icon={SHOP_ORDER_ACTION.validated.icon as IconName}
+                          onPress={() => void validate(item)}
+                          loading={savingId === item.id}
+                          disabled={savingId !== null && savingId !== item.id}
+                          style={{ flex: 1 }}
+                        />
+                      ) : null}
                     </View>
                   ) : null}
                 </Card>

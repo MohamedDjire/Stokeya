@@ -23,10 +23,23 @@ export interface Sale {
   }>;
   payments: Array<{
     method: string;
+    operator?: string;
     amount: string;
     status: string;
   }>;
   created_at: string;
+  subtotal?: string;
+  tax_amount?: string;
+  discount_amount?: string;
+  notes?: string;
+  customer_name?: string;
+  seller_name?: string;
+  branch_name?: string;
+  status?: string;
+  /** 'pos' : caisse · 'shop' : commande de la boutique en ligne. */
+  channel?: 'pos' | 'shop';
+  payment_method?: string;
+  payment_operator?: string;
 }
 
 export type CheckoutPayload = {
@@ -36,7 +49,10 @@ export type CheckoutPayload = {
   cash_register_id?: number;
   payment_method: 'cash' | 'mobile_money' | 'card' | 'credit';
   items: Array<{ product_id: number; quantity: string; unit_price?: string }>;
+  /** Opérateur Mobile Money encaissé au comptoir (wave, orange_money…) : vente payée. */
+  payment_operator?: string;
   discount_amount?: string;
+  discount_reason?: string;
   notes?: string;
   is_offline?: boolean;
   client_reference?: string;
@@ -67,6 +83,24 @@ export async function fetchSaleReceipt(saleId: number) {
 export async function createWaveCheckout(saleId: number) {
   const { data } = await api.post('/payments/wave/checkout/', { sale_id: saleId });
   return data as { checkout: { wave_launch_url: string }; sale: Sale };
+}
+
+export type SalesQuery = {
+  page?: number;
+  channel?: 'pos' | 'shop';
+  date_from?: string;
+  date_to?: string;
+  search?: string;
+};
+
+/** Historique paginé de toutes les ventes (caisse + boutique en ligne). */
+export async function fetchSalesPage(query: SalesQuery = {}) {
+  const { data } = await api.get('/sales/', { params: { page_size: 30, ...query } });
+  return {
+    results: (data.results ?? data) as Sale[],
+    count: Number(data.count ?? (data.results ?? data).length) || 0,
+    hasMore: Boolean(data.next),
+  };
 }
 
 export async function fetchSales() {

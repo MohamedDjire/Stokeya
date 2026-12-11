@@ -45,6 +45,8 @@ def create_sale(
     warehouse=None,
     is_offline=False,
     client_reference=None,
+    payment_operator='',
+    discount_reason='',
 ):
     if not items_data:
         raise SaleError('La vente doit contenir au moins un article.')
@@ -99,12 +101,25 @@ def create_sale(
             'total': line_total,
         })
 
-    total = subtotal + tax_amount - Decimal(str(discount_amount))
+    discount_amount = Decimal(str(discount_amount or 0))
+    if discount_amount < 0:
+        raise SaleError('La remise ne peut pas être négative.')
+    if discount_amount > subtotal + tax_amount:
+        raise SaleError('La remise ne peut pas dépasser le montant de la vente.')
+    total = subtotal + tax_amount - discount_amount
     if total < 0:
         total = Decimal('0')
+    if discount_amount > 0:
+        # Trace dans l'historique : montant et motif de la remise accordée par le caissier.
+        reason = (discount_reason or '').strip()
+        line = f"Remise caisse : {discount_amount.normalize():f} F{f' ({reason})' if reason else ''}"
+        notes = f'{notes}\n{line}'.strip() if notes else line
 
     is_credit = payment_method == PaymentMethod.CREDIT
-    is_mobile = payment_method == PaymentMethod.MOBILE_MONEY
+    # Mobile Money encaissé au comptoir (opérateur indiqué) : payé comme des espèces.
+    # Sans opérateur, c'est l'ancien parcours de paiement en ligne (en attente).
+    payment_operator = (payment_operator or '').strip()
+    is_mobile = payment_method == PaymentMethod.MOBILE_MONEY and not payment_operator
 
     if is_credit:
         from customers.credit import CreditError, validate_credit_sale
@@ -130,7 +145,7 @@ def create_sale(
         payment_status=sale_payment_status,
         subtotal=subtotal,
         tax_amount=tax_amount,
-        discount_amount=Decimal(str(discount_amount)),
+        discount_amount=discount_amount,
         total=total,
         notes=notes,
         is_offline=is_offline,
@@ -162,6 +177,7 @@ def create_sale(
     Payment.objects.create(
         sale=sale,
         method=payment_method,
+        operator=payment_operator if payment_method == PaymentMethod.MOBILE_MONEY else '',
         amount=total,
         reference=sale.reference,
         status=payment_row_status,

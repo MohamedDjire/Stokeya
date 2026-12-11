@@ -30,7 +30,7 @@
     },
     "android": {
       "package": "com.stokeya.app",
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0B1F3A"
@@ -101,10 +101,7 @@
         {
           "icon": "./assets/notification-icon.png",
           "color": "#0D9488",
-          "defaultChannel": "commandes",
-          "sounds": [
-            "./assets/sounds/commande.wav"
-          ]
+          "defaultChannel": "commandes_tel"
         }
       ],
       "expo-web-browser"

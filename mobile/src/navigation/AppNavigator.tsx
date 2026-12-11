@@ -19,6 +19,7 @@ import TraceabilityScreen from '../screens/TraceabilityScreen';
 import StockRequestsScreen from '../screens/StockRequestsScreen';
 import ShopOrdersScreen from '../screens/ShopOrdersScreen';
 import ShopOrderDetailScreen from '../screens/ShopOrderDetailScreen';
+import SalesHistoryScreen from '../screens/SalesHistoryScreen';
 import { OrdersProvider } from '../orders/OrdersProvider';
 import AssistantScreen from '../screens/AssistantScreen';
 import { colors } from '../theme/colors';
@@ -47,6 +48,7 @@ export default function AppNavigator() {
       <Stack.Screen name="Purchases" component={PurchasesScreen} />
       <Stack.Screen name="Expenses" component={ExpensesScreen} />
       <Stack.Screen name="Reports" component={ReportsScreen} />
+      <Stack.Screen name="SalesHistory" component={SalesHistoryScreen} />
       <Stack.Screen name="Subscription" component={SubscriptionScreen} />
       <Stack.Screen name="Profile" component={ProfileScreen} />
       <Stack.Screen name="Users" component={UsersScreen} />
