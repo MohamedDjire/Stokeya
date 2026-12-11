@@ -1,0 +1,45 @@
+# Fichiers exclus de l'envoi vers EAS Build.
+# Attention : ce fichier REMPLACE .gitignore pour EAS, il reprend donc ses règles.
+# google-services.json et assets/ doivent rester envoyés (ne pas les ajouter ici).
+
+# --- Demandés explicitement
+node_modules/
+android/app/build/
+android/.gradle/
+.expo/
+ios/Pods/
+*.apk
+*.aab
+
+# --- Repris de mobile/.gitignore
+dist/
+web-build/
+expo-env.d.ts
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.DS_Store
+*.pem
+.env*.local
+*.tsbuildinfo
+/ios
+/android
+
+# --- Repris du .gitignore racine
+.env
+venv/
+__pycache__/
+*.pyc
+db.sqlite3
+*.log
+
+# --- Outils locaux, inutiles au build
+.claude/
