@@ -22,8 +22,10 @@ import {
 } from '../pwa/installPrompt';
 
 const INSTALL_URL = 'https://stokeya.com/installer';
-const APK_URL = '/stokeya.apk';
-const APK_SIZE = '110 Mo';
+/** Version de l'app Android en ligne : le paramètre ?v= évite qu'un téléphone reprenne un ancien APK en cache. */
+const APK_VERSION = 6;
+const APK_URL = `/stokeya.apk?v=${APK_VERSION}`;
+const APK_SIZE = '111 Mo';
 const BRAND = '#0D9488';
 const NAVY = '#0B1F3A';
 
@@ -108,7 +110,7 @@ function ApkButton() {
       startIcon={<AndroidIcon />}
       sx={secondaryButtonSx}
     >
-      Télécharger l'APK Android ({APK_SIZE})
+      Télécharger l'APK Android · v{APK_VERSION} ({APK_SIZE})
     </Button>
   );
 }
