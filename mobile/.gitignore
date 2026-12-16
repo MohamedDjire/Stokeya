@@ -39,3 +39,8 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Firebase (contient une clé d'API Google) : ne jamais le committer.
+# Pour les builds EAS, le fichier est fourni par la variable de type fichier GOOGLE_SERVICES_JSON.
+google-services.json
+GoogleService-Info.plist
